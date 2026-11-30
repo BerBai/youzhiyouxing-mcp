@@ -14,6 +14,9 @@
 - 缴存脚本支持 `--from-config`：从本地 `data/local_config.json`
   （不入库）的 contrib 数组批量记账——自动记账是可选的本地配置，
   仓库代码不内置任何账户与金额
+- 单账户明细脚本 `scripts/abook_account.py` 与盘点配置脚本
+  `scripts/cell_config.py`（查看/修改名称、分类、四笔钱、币种、成员，
+  未点名字段按当前值回填）
 
 ## [0.4.0] - 2026-12-01
 
