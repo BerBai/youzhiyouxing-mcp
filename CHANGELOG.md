@@ -1,0 +1,73 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+### 新增
+
+- 对账脚本 `scripts/abook_audit.py`：按创建时间顺序重放全部投资账户
+  历史，校验关联盘点格子余额、缴存类账户的快照分段差额，并列出久未
+  更新清单；硬信号与参考信息（投资账户的未记录盈亏）分开报告
+- 备份改为保留页面流顺序（新→旧），同日多笔记录的先后关系不再丢失
+- 缴存脚本支持 `--from-config`：从本地 `data/local_config.json`
+  （不入库）的 contrib 数组批量记账——自动记账是可选的本地配置，
+  仓库代码不内置任何账户与金额
+
+## [0.4.0] - 2026-12-01
+
+### 新增
+
+- 月度缴存脚本 `scripts/abook_contrib.py`：给无渠道字段的账户（公积金、
+  医保个账一类）记 TRANSFER_IN 缴存；按月去重——同月同额跳过、同月异额
+  拒绝写入并报冲突，写后读回验证
+
+## [0.3.0] - 2026-11-30
+
+### 新增
+
+- 全量备份脚本 `scripts/abook_backup.py`：一条命令导出总览、资产盘点
+  （含每格最近记录）、投资记账分组与全部账户的完整历史记录为单个 JSON
+  （实测 38 格 / 21 账户 / 1,159 条记录）；备份目录已 gitignore
+
+## [0.2.0] - 2026-11-30
+
+### 新增
+
+- 投资记账（abooks）脚本组（`scripts/`）：
+  - `abook_record.py`：单账户「投入」记录的新增（自带去重与写后读回验证）与存在性检查
+  - `abook_update_assets.py`：账户「当天资产金额」更新，支持 `--name` 按名更新与 `--dry-run`
+  - `abook_scan.py`：多账户并发扫描（只读）
+  - `account_map.py`：账户对应关系缓存（落盘索引 + 写入前指纹校验 + 失效自动重扫）
+- GitHub Actions：CI（多 Python 版本 lint + 测试）与 Release（打 tag 自动构建发布）
+- Issue / PR 模板、CONTRIBUTING、SECURITY 文档
+- 离线测试套件（解析器、删除守卫、Cookie 吸收逻辑）
+
+### 优化
+
+- 资产盘点五个分类页改为并行拉取（约 5 秒 → 约 2–3 秒）
+- 投资记账脚本：内容感知等待（数据到齐即停）、写入与验证复用同一会话、多账户并发
+
+## [0.1.1] - 2026-11-30
+
+### 修复
+
+- 未登录响应用空值清除 Cookie 时，客户端不再吸收空值——此前会把本地保存的
+  登录凭证（remember_me）一并销毁，导致 Cookie 文件被清空
+
+## [0.1.0] - 2026-11-29
+
+### 新增
+
+- CLI + MCP（stdio）：status / overview / inventory / cell / groups 五个只读命令与工具
+- 资产盘点新增记录 `update`（Phoenix Channels `create_cell_record`，写后读回验证）
+- 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
+- Cookie 管理：文件存放、服务端轮换自动吸收并回写
+
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.4.0
+[0.3.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases
+[0.2.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases
+[0.1.1]: https://github.com/BerBai/youzhiyouxing-mcp/releases
+[0.1.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases

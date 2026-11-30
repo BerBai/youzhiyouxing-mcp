@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "accounts": {
+    "123456": {"name": "示例银行", "kind": "total", "currency": "¥", "channels": [], "cell_id": "111111", "verified_at": "2026-01-01"},
+    "234567": {"name": "示例组合账户", "kind": "composition", "currency": "¥", "channels": ["渠道甲", "渠道乙"], "cell_id": "222222", "verified_at": "2026-01-01"}
+  },
+  "aliases": {"渠道甲": "234567", "渠道乙": "234567"}
+}

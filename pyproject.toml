@@ -1,0 +1,27 @@
+[project]
+name = "yzyx"
+version = "0.4.0"
+description = "有知有行网页版（yx.youzhiyouxing.cn）CLI + MCP：Cookie + 服务端渲染 HTML 解析读取，Phoenix Channels 新增记录（硬禁删除）"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27", "beautifulsoup4>=4.12", "mcp>=1.0,<2", "websockets>=12"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "build>=1.2"]
+
+[project.scripts]
+yzyx = "yzyx.cli:main"
+yzyx-mcp = "yzyx.mcp_server:main_entry"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yzyx"]
+
+[tool.ruff]
+line-length = 120
+src = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

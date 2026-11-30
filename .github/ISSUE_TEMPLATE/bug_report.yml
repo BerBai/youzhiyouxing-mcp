@@ -1,0 +1,50 @@
+name: Bug 报告
+description: 报告一个问题（命令报错、解析不对、写入异常等）
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报告。**请不要在 issue 里粘贴 Cookie、手机号、验证码或真实账户金额**——
+        Cookie 等同登录凭证，公开粘贴等于公开账号。
+  - type: textarea
+    id: desc
+    attributes:
+      label: 问题描述
+      description: 发生了什么？你期望发生什么？
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 用到的命令 / MCP 工具及参数（请脱敏）
+      placeholder: |
+        1. 运行 `.venv/bin/yzyx inventory`
+        2. 输出报错 …
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 实际输出 / 报错
+      description: 粘贴报错文本（请脱敏）
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: "`yzyx` 包版本或 git commit"
+      placeholder: "0.2.0"
+  - type: dropdown
+    id: os
+    attributes:
+      label: 运行环境
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - 其他
+    validations:
+      required: true

@@ -1,0 +1,28 @@
+name: 功能建议
+description: 提议新功能或改进
+title: "[feat] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 需求场景
+      description: 你想完成什么事？现在的工具为什么做不到或不好用？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 你设想的命令 / 工具 / 行为是什么样？
+  - type: dropdown
+    id: write
+    attributes:
+      label: 是否涉及写入
+      description: 本工具的设计边界是「只新增、硬禁删除」，请先确认建议不越界
+      options:
+        - 只读，不涉及写入
+        - 涉及新增记录（新增类写入）
+        - 涉及修改或删除（与项目硬禁冲突，需先讨论）
+    validations:
+      required: true

@@ -1,0 +1,131 @@
+# yzyx — 有知有行网页版工具（CLI + MCP，读 + 新增记录，禁删除）
+
+有知有行没有官方 API / CLI / MCP。本工具走 2026-11-29 实测定案的通道：
+网页版是 Phoenix LiveView 服务端渲染，带上登录 session Cookie 直接 GET
+页面 HTML 就能读到账本数据，不需要浏览器、不需要 websocket。
+
+## 能读什么
+
+| 命令 / 工具 | 内容 |
+|---|---|
+| `status` / `yzyx_status` | 检查 Cookie 是否有效 |
+| `overview` / `yzyx_overview` | 家庭总览：总资产、更新日期、月度资产/负债变化、投资年化、今年净投入、本月现金流、财务晴雨表六项比率、心理账户 5 个目标 |
+| `inventory` / `yzyx_inventory` | 资产盘点：五大分类小计 + 全部账户（cid、名称、金额、日期），可 `-c <分类>` 只看一类 |
+| `cell <cid>` / `yzyx_cell` | 单个盘点账户的当前金额与最近记录 |
+| `groups` / `yzyx_groups` | 投资记账分组汇总：每组总资产、累计收益、年化收益率 |
+| `update <cid> <金额>` / `yzyx_update_cell` | **【写】**给盘点账户新增一条记录（日期/备注可选），写后自动读回验证 |
+
+**删除：全面禁止**（设计要求）。写入通道在代码层只白名单放行
+`create_cell_record` 一个事件，含 delete/remove 的事件名直接抛错；
+CLI 没有删除命令，MCP 没有删除工具。
+
+**已知边界**：单个投资账户的列表与详情是页面连上 websocket 后才加载的，
+静态 GET 拿不到，所以 CLI/MCP 只做到分组汇总。投资记账的单账户读写已由
+`scripts/` 下的脚本走 websocket 通道补齐（见文末「投资记账脚本」）。
+
+分类 key：`liquid_assets` 流动资金 / `fixed_assets` 固定资产 /
+`investment` 投资理财 / `receivables` 应收款 / `liabilities` 负债。
+
+## 安装（Mac）
+
+```bash
+cd youzhiyouxing-tool
+python3 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+## Cookie（登录凭证，只存本地文件）
+
+工具按顺序找 Cookie：环境变量 `YZYX_COOKIE`（整串，仅临时调试）→
+`YZYX_COOKIE_FILE` 指向的文件 → 默认 `~/.config/yzyx/cookie.txt`。
+
+首次设置：
+
+```bash
+mkdir -p ~/.config/yzyx
+printf '_weasley_key=<值>; _weasley_web_user_remember_me=<值>\n' > ~/.config/yzyx/cookie.txt
+chmod 600 ~/.config/yzyx/cookie.txt
+```
+
+两个值从浏览器 DevTools → Application → Cookies → `yx.youzhiyouxing.cn` 取。
+**不要把 Cookie 贴到聊天里**——它等同登录凭证。Cookie 失效（工具报
+「登录态问题」）时，重新登录网页版、按上面刷新文件即可；在网页端点
+「退出」会立刻让现有 Cookie 作废。
+
+## CLI 用法
+
+```bash
+.venv/bin/yzyx status
+.venv/bin/yzyx overview
+.venv/bin/yzyx inventory            # 全部五类（逐类抓取，约 5 个请求）
+.venv/bin/yzyx inventory -c investment
+.venv/bin/yzyx cell 1234567         # cid 来自 inventory 输出
+.venv/bin/yzyx groups
+.venv/bin/yzyx update 1234567 12345.67 --comment 月度盘点   # 写：先确认，--yes 跳过
+# 全部命令支持 --json
+```
+
+## MCP 用法
+
+stdio server：`.venv/bin/yzyx-mcp`。给 MCP 客户端（Claude Code / Codex 等）
+的配置示例：
+
+```json
+{
+  "mcpServers": {
+    "yzyx": {
+      "command": "/绝对路径/youzhiyouxing-tool/.venv/bin/yzyx-mcp"
+    }
+  }
+}
+```
+
+工具读默认 Cookie 文件；如需指定，在配置里加
+`"env": {"YZYX_COOKIE_FILE": "/路径/cookie.txt"}`。
+
+## 实现要点（踩过的坑）
+
+- HTTP 用 httpx，但**不能** `trust_env=True` 自动解析环境代理：某些环境的
+  `no_proxy` 含 `[IPv6]` 条目会让 httpx 解析崩溃。client.py 的做法是显式读
+  `HTTPS_PROXY` 等变量传 `proxy=`，并用系统 CA 存储验签（受管网络的出口
+  代理会换证书，certifi 包不认，系统存储认）。Mac 上无代理变量时即直连。
+- Python urllib 在本环境会超时，不要用它直连本站。
+- 读操作不发任何写请求。写操作只有 `update` 一条路径（新增记录）：
+  走 Phoenix Channels 协议（wss + vsn 2.0.0 数组消息）推
+  `create_cell_record` 事件。三个实测坑：①握手 Cookie 必须用 GET 响应
+  刚轮换的 `_weasley_key`（服务端每次响应都轮换，旧值 join 回 stale，
+  客户端已做自动吸收+回写 Cookie 文件）；②表单 value 必须 urlencoded
+  字符串，传 JSON 对象会让服务端通道崩溃；③事件 payload 用 `cid`
+  （组件号，从页面表单 phx-target 动态读），不是 `target`。
+
+## 投资记账脚本（scripts/）
+
+投资记账的账户页是嵌套子 LiveView：须同一 websocket 先 join 父 LV、从父
+reply 提取子 session、子 join 时 `static` 传 null（传空串回 stale），数据是
+join 后异步 diff 推来的。三个脚本（都只新增、禁删除）：
+
+| 脚本 | 用途 |
+|---|---|
+| `abook_record.py check/add` | 查某日某备注的「投入」记录是否存在 / 新增一条投入记录（提交前自动去重、提交后读回验证） |
+| `abook_update_assets.py` | 给账户新增一条「当天资产金额」更新（单金额或多渠道 composition），支持 `--name` 按名更新与 `--dry-run` |
+| `abook_scan.py` | 多账户并发扫描（定位账户/渠道对应关系用，只读） |
+| `abook_backup.py` | 全量备份：总览 + 盘点（含每格最近记录）+ 全部投资账户完整历史，导出为单个 JSON（只读） |
+| `abook_contrib.py` | 无渠道账户的月度缴存记账（按月去重、异额拒写）；可按本地配置批量记账，配合定时任务实现自动记账 |
+| `abook_audit.py` | 对账：重放全部投资账户历史，校验关联格余额与缴存分段差额，附久未更新清单（只读） |
+
+性能设计：内容感知等待（收到记录行且静默 0.8 秒即停，不傻等固定超时）、
+写入与验证复用同一会话、多账户任务 5 路并发。实测单次 check 约 6 秒、
+21 个账户全扫约 49 秒。
+
+账户映射缓存：`abook_update_assets.py --name <账户名或渠道名>` 时先查
+`data/account_map.json`（格式见 `data/account_map.example.json`，该文件含
+个人数据、已 gitignore）。缓存只是索引：命中后写入前仍核对指纹（账户名、
+币种、渠道名与实时页面对齐），不符或未命中则自动并发重扫全账户、探明
+表单形态、回写缓存后再继续。
+
+本地默认配置 `data/local_config.json`（已 gitignore）：
+`{"default_account": "<账户id>", "default_channel": "<渠道名>"}`，
+供 `abook_record.py` 在未传 `--account/--channel` 时兜底。
+可选的自动缴存配置也在此文件：加 `"contrib": [{"account": "<账户id>",
+"amount": "<金额>", "comment": ""}]` 后，`abook_contrib.py --from-config
+--date <日期>` 会逐项记账，配合系统定时任务即可每月自动执行。

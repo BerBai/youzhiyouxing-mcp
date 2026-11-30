@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全问题（凭证、账号相关）
+    url: https://github.com/BerBai/youzhiyouxing-mcp/security/advisories/new
+    about: 请不要公开提 issue，走私密安全报告
