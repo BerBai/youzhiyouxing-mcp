@@ -45,29 +45,90 @@ def _check(event):
         raise RuntimeError(f'未在白名单内的事件：{event}')
 
 
-def parse_config(text):
-    """从 pick_cell_config 的回复文本里提取配置表单当前值与组件号。
+def _field_region(msgs, field):
+    """找包含该字段 name 的最小 dict 子树并序列化——避免跨字段串扰。"""
+    anchor = f'name="cell_update[{field}]"'
+    best = None
+
+    def walk(node):
+        nonlocal best
+        if isinstance(node, dict):
+            s = json.dumps(node, ensure_ascii=False).replace('\\"', '"')
+            if anchor in s and (best is None or len(s) < len(best)):
+                best = s
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(msgs)
+    return best
+
+
+def _extract(region, field):
+    """在字段区域内、锚点之后、下一个字段锚点之前提取当前值。
+
+    select 型字段取 selected option；input 型字段取紧随的 value。
+    """
+    if region is None:
+        return None
+    anchor = region.find(f'name="cell_update[{field}]"')
+    if anchor < 0:
+        return None
+    rest = region[anchor:]
+    nxt = rest.find('name="cell_update[', 10)
+    if nxt > 0:
+        rest = rest[:nxt]
+    opt_pos = rest.find('<option')
+    val_m = re.search(r'value="([^"]*)"', rest)
+    if opt_pos >= 0 and (val_m is None or opt_pos < val_m.start()):
+        m = re.search(r'<option[^>]*\bselected\b[^>]*>', rest)
+        if m:
+            v = re.search(r'value="([^"]*)"', m.group(0))
+            return v.group(1) if v else None
+        return None
+    return val_m.group(1) if val_m else None
+
+
+def _find_component(node):
+    """在 diff 结构里找渲染了 cell_update 表单的组件号。"""
+    if isinstance(node, dict):
+        comps = node.get('c')
+        if isinstance(comps, dict):
+            for cid, sub in comps.items():
+                if 'cell_update' in json.dumps(sub, ensure_ascii=False):
+                    return int(cid)
+        for v in node.values():
+            r = _find_component(v)
+            if r is not None:
+                return r
+    elif isinstance(node, list):
+        for v in node:
+            r = _find_component(v)
+            if r is not None:
+                return r
+    return None
+
+
+def parse_config(msgs):
+    """从 pick_cell_config 的回复消息里提取配置表单当前值与组件号。
 
     返回 (values: dict, component_cid: int | None)。
     """
-    t = text.replace('\\"', '"').replace('\\n', '\n')
+    t = json.dumps(msgs, ensure_ascii=False).replace('\\"', '"').replace('\\n', '\n')
     values = {}
     for f in FIELDS:
-        m = re.search(rf'name="cell_update\[{f}\]"[^>]*?value="([^"]*)"', t)
-        if m:
-            values[f] = m.group(1)
-            continue
-        m = re.search(rf'<select[^>]*name="cell_update\[{f}\]"[^>]*>(.*?)</select>', t, re.DOTALL)
-        if m:
-            sel = re.search(r'<option[^>]*value="([^"]*)"[^>]*selected', m.group(1))
-            if sel:
-                values[f] = sel.group(1)
-    cid = None
-    form = re.search(r'<form[^>]*phx-submit="update_cell"[^>]*>', t)
-    if form:
-        tgt = re.search(r'phx-target="(\d+)"', form.group(0))
-        if tgt:
-            cid = int(tgt.group(1))
+        v = _extract(_field_region(msgs, f), f)
+        if v is not None:
+            values[f] = v
+    cid = _find_component(msgs)
+    if cid is None:
+        form = re.search(r'<form[^>]*phx-submit="update_cell"[^>]*>', t)
+        if form:
+            tgt = re.search(r'phx-target="(\d+)"', form.group(0))
+            if tgt:
+                cid = int(tgt.group(1))
     return values, cid
 
 
@@ -94,7 +155,7 @@ async def _session(client, cid):
 
     async def wait_reply(ref):
         while True:
-            msg = json.loads(await asyncio.wait_for(ws.recv(), 25))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), 45))
             msgs.append(msg)
             if msg[2] == topic and msg[3] == 'phx_reply' and msg[1] == ref:
                 return msg
@@ -116,20 +177,27 @@ async def _push(send, wait_reply, event, value, comp_cid=None):
     return await wait_reply(ref)
 
 
-async def show_config(client, cid):
-    ws, send, wait_reply, msgs = await _session(client, cid)
-    try:
-        ref = await send('event', {'type': 'click', 'event': 'pick_cell_config', 'value': {}})
-        _check('pick_cell_config')
-        await wait_reply(ref)
-        # 再等一小段收集 diff
+async def _drain(ws, msgs, quiet=1.5, cap=25.0):
+    """收集消息：首条最多等 15 秒，其后静默 quiet 秒即停（上限 cap 秒）。"""
+    loop = asyncio.get_event_loop()
+    end = loop.time() + cap
+    first = True
+    while loop.time() < end:
         try:
-            while True:
-                msg = json.loads(await asyncio.wait_for(ws.recv(), 1.2))
-                msgs.append(msg)
+            msg = json.loads(await asyncio.wait_for(ws.recv(), 15.0 if first else quiet))
+            msgs.append(msg)
+            first = False
         except TimeoutError:
-            pass
-        values, comp = parse_config(json.dumps(msgs, ensure_ascii=False))
+            break
+
+
+async def show_config(client, cid):
+    ws, send, _wait_reply, msgs = await _session(client, cid)
+    try:
+        _check('pick_cell_config')
+        await send('event', {'type': 'click', 'event': 'pick_cell_config', 'value': {'cellid': str(cid)}})
+        await _drain(ws, msgs)
+        values, comp = parse_config(msgs)
         return values, comp
     finally:
         await ws.close()
@@ -138,16 +206,10 @@ async def show_config(client, cid):
 async def set_config(client, cid, overrides):
     ws, send, wait_reply, msgs = await _session(client, cid)
     try:
-        ref = await send('event', {'type': 'click', 'event': 'pick_cell_config', 'value': {}})
         _check('pick_cell_config')
-        await wait_reply(ref)
-        try:
-            while True:
-                msg = json.loads(await asyncio.wait_for(ws.recv(), 1.2))
-                msgs.append(msg)
-        except TimeoutError:
-            pass
-        values, comp = parse_config(json.dumps(msgs, ensure_ascii=False))
+        await send('event', {'type': 'click', 'event': 'pick_cell_config', 'value': {'cellid': str(cid)}})
+        await _drain(ws, msgs)
+        values, comp = parse_config(msgs)
         if comp is None:
             raise RuntimeError('没有在回复里定位到配置组件号，已中止（未写入）。')
         missing = [f for f in FIELDS if f not in values]

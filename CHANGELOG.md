@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
 ### 新增
 
 - 对账脚本 `scripts/abook_audit.py`：按创建时间顺序重放全部投资账户
@@ -17,6 +19,12 @@
 - 单账户明细脚本 `scripts/abook_account.py` 与盘点配置脚本
   `scripts/cell_config.py`（查看/修改名称、分类、四笔钱、币种、成员，
   未点名字段按当前值回填）
+- 盘点新建账户脚本 `scripts/cell_create.py`：按分类选品类（预设或
+  自定义）建新账户，可设名称、初始金额、币种与四笔钱归属，
+  `--dry-run` 只验证表单不提交；已实跑验证创建成功
+- 资产归因脚本 `scripts/abook_attribution.py`（第二档提前交付）：
+  把区间内每个投资账户的余额变化拆为净流入、快照调整与期初项，
+  支持在线读取与 `--from-backup` 离线分析备份文件
 
 ## [0.4.0] - 2026-12-01
 
@@ -68,7 +76,8 @@
 - 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
-[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.5.0
 [0.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.4.0
 [0.3.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases
 [0.2.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases
