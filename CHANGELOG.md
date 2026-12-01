@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-01
+
 ### 新增
 
 - MCP 工具扩至 14 个：新增 8 个只读工具（yzyx_account 单账户明细、
@@ -167,6 +169,7 @@
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
 [Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.1.0...HEAD
+[1.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.4.0
 [1.3.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.3.0
 [1.2.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.2.0
 [1.1.1]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.1.1
