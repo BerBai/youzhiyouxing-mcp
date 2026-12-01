@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
-"""有知有行投资记账：给指定账户新增「投入」记录 / 检查某日某备注记录是否存在。
+"""有知有行投资记账：给指定账户新增记录 / 检查某日某备注记录是否存在。
+
+记录类型（--type，2026-12-01 表单实测）：
+  TRANSFER_IN   投入（默认）：transfer_channel + transfer_amount
+  TRANSFER_OUT  转出：字段同投入（渠道 + 金额）
+  TRANSFER_TO   转到：另加 transfer_to_id（目标账户 id）与
+                transfer_to_amount（到账金额，跨币种可与转出不同，
+                缺省等于转出金额）
 
 用法（用项目 .venv 的 python 跑）：
   abook_record.py check --date 2026-12-01 --comment "示例定投备注"
   abook_record.py add   --date 2026-12-01 --amount 10 --comment "示例定投备注" [--channel 示例渠道]
+  abook_record.py add --type TRANSFER_OUT --date 2026-12-01 --amount 100 --comment "示例转出" --channel 示例渠道
+  abook_record.py add --type TRANSFER_TO --date 2026-12-01 --amount 100 --comment "示例转到" \
+      --channel 示例渠道 --to-account 234567 [--to-amount 100]
 
 只做新增（add）与读取（check）；不提供任何删除/修改入口（与项目硬禁一致）。
 默认账户从 data/local_config.json 的 default_account 读，可用 --account 覆盖。
@@ -139,15 +149,19 @@ async def _drain(ws, ctopic, msgs, ready, quiet=QUIET, cap=CAP):
             msgs.append(msg)
 
 
-def _has(rows, date, comment):
+TYPE_LABELS = {'TRANSFER_IN': '投入', 'TRANSFER_OUT': '转出', 'TRANSFER_TO': '转到'}
+
+
+def _has(rows, date, comment, label='投入'):
     for txt in rows:
-        if date in txt and comment in txt and '投入' in txt:
+        if date in txt and comment in txt and label in txt:
             return next((x for x in txt if re.fullmatch(r'[\d,]+\.\d{2}', x)), None)
     return None
 
 
 async def fetch_recent_rows(client, aid, pages=6, want=None):
-    """读最近记录；want=(date, comment) 给定时，找到即停。"""
+    """读最近记录；want=(date, comment[, label]) 给定时，找到即停。"""
+    label = want[2] if want and len(want) > 2 else '投入'
     ws, ctopic, send, wait_reply, child_reply = await _connect(client, aid)
     msgs = [child_reply]
     try:
@@ -155,10 +169,10 @@ async def fetch_recent_rows(client, aid, pages=6, want=None):
             rows = _rows_from(m)
             if not rows:
                 return False
-            return want is None or _has(rows, want[0], want[1]) is not None
+            return want is None or _has(rows, want[0], want[1], label) is not None
         await _drain(ws, ctopic, msgs, ready)
         for _ in range(pages):
-            if want is not None and _has(_rows_from(msgs), want[0], want[1]) is not None:
+            if want is not None and _has(_rows_from(msgs), want[0], want[1], label) is not None:
                 break
             before = len(_rows_from(msgs))
             await asyncio.sleep(random.uniform(0.2, 0.6))
@@ -176,23 +190,37 @@ async def fetch_recent_rows(client, aid, pages=6, want=None):
     return _rows_from(msgs)
 
 
-async def add_record_flow(client, aid, date, amount, comment, channel):
+def build_record_form(date, amount, comment, channel, rtype='TRANSFER_IN',
+                      to_account=None, to_amount=None):
+    """组装 create_record 表单字段（纯函数，可测）。"""
+    rec = {
+        'create_record[record_date]': date,
+        'create_record[record_type]': rtype,
+        'create_record[transfer_channel]': channel,
+        'create_record[transfer_amount]': str(amount),
+        'create_record[comment]': comment,
+    }
+    if rtype == 'TRANSFER_TO':
+        rec['create_record[transfer_to_id]'] = str(to_account)
+        rec['create_record[transfer_to_amount]'] = str(
+            to_amount if to_amount is not None else amount)
+    return rec
+
+
+async def add_record_flow(client, aid, date, amount, comment, channel,
+                          rtype='TRANSFER_IN', to_account=None, to_amount=None):
     """单会话：去重检查 → 弹窗 → 校验 → 提交 → 同连接读回验证。"""
+    label = TYPE_LABELS[rtype]
     ws, ctopic, send, wait_reply, child_reply = await _connect(client, aid)
     msgs = [child_reply]
     try:
         await _drain(ws, ctopic, msgs, lambda m: len(_rows_from(m)) > 0)
-        if _has(_rows_from(msgs), date, comment) is not None:
+        if _has(_rows_from(msgs), date, comment, label) is not None:
             return 'SKIPPED'
         r = await send(ctopic, 'event', {'type': 'click', 'event': 'show_create_record_modal', 'value': {}})
         await wait_reply(ctopic, r)
-        rec = {
-            'create_record[record_date]': date,
-            'create_record[record_type]': 'TRANSFER_IN',
-            'create_record[transfer_channel]': channel,
-            'create_record[transfer_amount]': str(amount),
-            'create_record[comment]': comment,
-        }
+        rec = build_record_form(date, amount, comment, channel, rtype,
+                                to_account, to_amount)
         r = await send(ctopic, 'event', {'type': 'form', 'event': 'validate_form',
                                          'value': urllib.parse.urlencode(rec), 'cid': 1})
         await wait_reply(ctopic, r)
@@ -203,9 +231,9 @@ async def add_record_flow(client, aid, date, amount, comment, channel):
             return 'ERROR'
         # 提交后列表推送在同一连接上到达，短等收集后验证
         await _drain(ws, ctopic, msgs,
-                     lambda m: _has(_rows_from(m), date, comment) is not None,
+                     lambda m: _has(_rows_from(m), date, comment, label) is not None,
                      quiet=QUIET, cap=5.0)
-        amt = _has(_rows_from(msgs), date, comment)
+        amt = _has(_rows_from(msgs), date, comment, label)
         return f'VERIFIED {amt}' if amt else 'UNVERIFIED'
     finally:
         await ws.close()
@@ -219,6 +247,10 @@ def main():
     ap.add_argument('--amount', default=None)
     ap.add_argument('--channel', default=None)
     ap.add_argument('--account', default=None)
+    ap.add_argument('--type', dest='rtype', default='TRANSFER_IN',
+                    choices=['TRANSFER_IN', 'TRANSFER_OUT', 'TRANSFER_TO'])
+    ap.add_argument('--to-account', default=None, help='TRANSFER_TO 的目标账户 id')
+    ap.add_argument('--to-amount', default=None, help='TRANSFER_TO 的到账金额（缺省=转出金额）')
     args = ap.parse_args()
 
     cfg_path = Path(__file__).resolve().parent.parent / 'data' / 'local_config.json'
@@ -234,26 +266,33 @@ def main():
             print('ERROR: 未指定 --channel 且 data/local_config.json 无 default_channel')
             return 2
 
+    if args.rtype == 'TRANSFER_TO' and args.cmd == 'add' and not args.to_account:
+        print('ERROR: TRANSFER_TO 需要 --to-account <目标账户 id>')
+        return 2
+    label = TYPE_LABELS[args.rtype]
+
     client = Client()
     try:
         if args.cmd == 'check':
-            rows = asyncio.run(fetch_recent_rows(client, args.account, want=(args.date, args.comment)))
-            amt = _has(rows, args.date, args.comment)
+            rows = asyncio.run(fetch_recent_rows(
+                client, args.account, want=(args.date, args.comment, label)))
+            amt = _has(rows, args.date, args.comment, label)
             print('EXISTS amount=' + amt if amt else 'ABSENT')
         else:
             if args.amount is None:
                 print('ERROR: --amount required for add')
                 return 2
-            result = asyncio.run(add_record_flow(client, args.account, args.date,
-                                                 args.amount, args.comment, args.channel))
+            result = asyncio.run(add_record_flow(
+                client, args.account, args.date, args.amount, args.comment,
+                args.channel, args.rtype, args.to_account, args.to_amount))
             if result == 'SKIPPED':
                 print('SKIPPED already exists')
             elif result.startswith('VERIFIED'):
                 print('ADDED verified amount=' + result.split()[1])
             elif result == 'UNVERIFIED':
                 # 兜底：新开一次读确认
-                rows = asyncio.run(fetch_recent_rows(client, args.account, want=(args.date, args.comment)))
-                amt = _has(rows, args.date, args.comment)
+                rows = asyncio.run(fetch_recent_rows(client, args.account, want=(args.date, args.comment, label)))
+                amt = _has(rows, args.date, args.comment, label)
                 print('ADDED verified amount=' + amt if amt else 'ERROR: added but not found on re-read')
                 return 0 if amt else 1
             else:

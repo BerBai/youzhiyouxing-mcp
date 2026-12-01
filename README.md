@@ -15,13 +15,20 @@
 | `groups` / `yzyx_groups` | 投资记账分组汇总：每组总资产、累计收益、年化收益率 |
 | `update <cid> <金额>` / `yzyx_update_cell` | **【写】**给盘点账户新增一条记录（日期/备注可选），写后自动读回验证 |
 
+MCP 另有 8 个只读工具（经子进程桥调用 `scripts/` 的 --json 模式，
+需仓库 checkout 在位）：`yzyx_account` 单投资账户明细、
+`yzyx_groups_detail` 分组明细、`yzyx_cashflow` 年度现金流、
+`yzyx_members` 分成员汇总、`yzyx_calendar` 资产月历、
+`yzyx_four_money` 四笔钱、`yzyx_goals` 心理账户、`yzyx_insurances` 保单。
+
 **删除：全面禁止**（设计要求）。写入通道在代码层只白名单放行
 `create_cell_record` 一个事件，含 delete/remove 的事件名直接抛错；
 CLI 没有删除命令，MCP 没有删除工具。
 
 **已知边界**：单个投资账户的列表与详情是页面连上 websocket 后才加载的，
-静态 GET 拿不到，所以 CLI/MCP 只做到分组汇总。投资记账的单账户读写已由
-`scripts/` 下的脚本走 websocket 通道补齐（见文末「投资记账脚本」）。
+静态 GET 拿不到，CLI 只做到分组汇总；投资记账的单账户读写由
+`scripts/` 下的脚本走 websocket 通道补齐（见文末「投资记账脚本」），
+MCP 侧经桥接工具提供其中的只读部分。
 
 分类 key：`liquid_assets` 流动资金 / `fixed_assets` 固定资产 /
 `investment` 投资理财 / `receivables` 应收款 / `liabilities` 负债。
@@ -106,7 +113,7 @@ join 后异步 diff 推来的。三个脚本（都只新增、禁删除）：
 
 | 脚本 | 用途 |
 |---|---|
-| `abook_record.py check/add` | 查某日某备注的「投入」记录是否存在 / 新增一条投入记录（提交前自动去重、提交后读回验证） |
+| `abook_record.py check/add` | 查某日某备注的记录是否存在 / 新增记录（`--type` 支持 TRANSFER_IN 投入 / TRANSFER_OUT 转出 / TRANSFER_TO 转到，后者带 `--to-account` 与可选 `--to-amount`；提交前按类型去重、提交后读回验证） |
 | `abook_update_assets.py` | 给账户新增一条「当天资产金额」更新（单金额或多渠道 composition），支持 `--name` 按名更新与 `--dry-run` |
 | `abook_scan.py` | 多账户并发扫描（定位账户/渠道对应关系用，只读） |
 | `abook_backup.py` | 全量备份：总览 + 盘点（含每格最近记录）+ 全部投资账户完整历史，导出为单个 JSON（只读） |

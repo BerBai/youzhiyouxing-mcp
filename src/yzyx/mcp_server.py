@@ -8,6 +8,16 @@
   yzyx_groups()              投资记账分组汇总
   yzyx_update_cell(...)      【写】给盘点账户新增一条金额记录（禁删除）
 
+  以下工具经 script_bridge 以子进程调 scripts/ 的 --json 模式（只读）：
+  yzyx_account(id|name)      单个投资账户明细（重放余额/投入/转出/最近记录）
+  yzyx_groups_detail(view?)  投资分组明细（成员账户与各自余额）
+  yzyx_cashflow(year?)       年度现金流（可指定年份，逗号分隔多年）
+  yzyx_members()             分成员盘点汇总
+  yzyx_calendar()            资产月历（分类 × 逐月）
+  yzyx_four_money()          四笔钱配置
+  yzyx_goals()               心理账户（目标/进度）
+  yzyx_insurances()          保单管理（份数/年保费/清单）
+
 资源（只读，供其他 Agent 直接引用快照）：
   yzyx://overview            家庭总览
   yzyx://inventory           资产盘点（全部五类）
@@ -15,7 +25,6 @@
   yzyx://cell/{cid}          单个盘点账户当前金额与最近记录
 
 Cookie 读取规则见 client.py（默认 ~/.config/yzyx/cookie.txt）。
-单个投资账户的列表/详情由页面 websocket 加载，静态读取到不了，未提供工具。
 """
 from __future__ import annotations
 
@@ -86,6 +95,72 @@ def yzyx_update_cell(cid: str, amount: str, date: str = "", comment: str = "") -
         return json.dumps({"error": "auth", "message": str(e)}, ensure_ascii=False)
     except WriteError as e:
         return json.dumps({"error": "write", "message": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def yzyx_account(account_id: str = "", name: str = "", recent: int = 10) -> str:
+    """【只读】单个投资账户明细：重放余额、累计投入/转出、快照次数与最近记录。account_id 与 name 二选一（name 需在本地账户映射中）。数据经 websocket 全量读取，约需 10-60 秒。"""
+    from .script_bridge import run_script_json
+    args = ["--json", "--recent", str(recent)]
+    if account_id:
+        args += ["--id", account_id]
+    elif name:
+        args += ["--name", name]
+    else:
+        return json.dumps({"error": "bad_args", "message": "account_id 与 name 至少给一个"},
+                          ensure_ascii=False)
+    return run_script_json("abook_account.py", args, timeout=600)
+
+
+@mcp.tool()
+def yzyx_groups_detail(view: str = "") -> str:
+    """【只读】投资记账分组明细：每个分组的成员账户清单与各自余额/累计收益。view 可选（分组 id），空=全部分组（约需 2-3 分钟）；已归档账户不在成员名单内。"""
+    from .script_bridge import run_script_json
+    args = ["--json"] + (["--view", view] if view else [])
+    return run_script_json("abook_groups_detail.py", args, timeout=900)
+
+
+@mcp.tool()
+def yzyx_cashflow(year: str = "") -> str:
+    """【只读】年度现金流（预算口径）：预估收入/支出/结余/储蓄率与收支构成。year 可选，如 "2025" 或 "2025,2026"，空=当前年。"""
+    from .script_bridge import run_script_json
+    args = ["--json"] + (["--year", year] if year else [])
+    return run_script_json("cashflow.py", args, timeout=300)
+
+
+@mcp.tool()
+def yzyx_members() -> str:
+    """【只读】分成员盘点汇总：按家庭成员的分类小计、负债与人民币净额占比（外币单列未折算）。"""
+    from .script_bridge import run_script_json
+    return run_script_json("cell_members.py", ["--json"], timeout=300)
+
+
+@mcp.tool()
+def yzyx_calendar() -> str:
+    """【只读】资产月历：按分类（流动/投资/固定资产/应收款/负债）的当前金额、年度增减与 1-12 月逐月金额（全部成员、当前年口径）。"""
+    from .script_bridge import run_script_json
+    return run_script_json("balance_calendar.py", ["--json"], timeout=300)
+
+
+@mcp.tool()
+def yzyx_four_money() -> str:
+    """【只读】四笔钱配置：活钱/稳健/长期/保险的汇总、占比与逐项资产（成员/币种/金额）。"""
+    from .script_bridge import run_script_json
+    return run_script_json("four_money.py", ["--json"], timeout=300)
+
+
+@mcp.tool()
+def yzyx_goals() -> str:
+    """【只读】心理账户：每个目标的当前金额、本月变动、目标时间与完成进度。"""
+    from .script_bridge import run_script_json
+    return run_script_json("goals_report.py", ["--json"], timeout=300)
+
+
+@mcp.tool()
+def yzyx_insurances() -> str:
+    """【只读】保单管理：保单份数、年保费合计与保单清单（无保单时返回空状态）。"""
+    from .script_bridge import run_script_json
+    return run_script_json("insurances.py", ["--json"], timeout=300)
 
 
 @mcp.resource("yzyx://overview", name="财务总览",

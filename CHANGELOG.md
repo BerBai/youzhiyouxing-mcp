@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### 新增
+
+- MCP 工具扩至 14 个：新增 8 个只读工具（yzyx_account 单账户明细、
+  yzyx_groups_detail 分组明细、yzyx_cashflow 现金流、yzyx_members
+  分成员、yzyx_calendar 资产月历、yzyx_four_money 四笔钱、
+  yzyx_goals 心理账户、yzyx_insurances 保单），经新增的
+  `src/yzyx/script_bridge.py` 以子进程调用 scripts 的 --json 模式，
+  原样复用脚本的连接/锁/并发口径
+- `scripts/abook_record.py` 支持 `--type TRANSFER_OUT`（转出，字段
+  同投入）与 `--type TRANSFER_TO`（转到，带 --to-account 与可选
+  --to-amount 支持跨币种到账差额）；去重与读回验证按记录类型匹配。
+  两种新类型的表单已经服务端 validate_form 实测无误；保存路径与
+  投入共用同一提交机制，首次真实使用时由流程自带读回验证兜底
+
 ## [1.3.0] - 2026-12-01
 
 ### 新增
