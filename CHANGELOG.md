@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-01
+
+第二档完成：分析类功能齐备，版本升至 1.0.0。
+
+### 新增
+
+- 年度现金流报表 `scripts/cashflow.py`：预估结余/收入/支出/储蓄率、
+  收入与支出构成（按月/年频率年化并与预估总额交叉核对）、支出类
+  本月预算追踪（已支出/月度预算/剩余）；当前年份、静态读取
+- 分成员报表 `scripts/cell_members.py`：按家庭成员汇总资产盘点
+  （分类小计、负债、人民币净额与格子数；外币格子按币种单列不折算）
+- 资产归因 `scripts/abook_attribution.py` 已于 0.5.0 提前交付
+
 ## [0.5.0] - 2026-12-01
 
 ### 新增
@@ -76,7 +89,8 @@
 - 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
-[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.0.0
 [0.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.5.0
 [0.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.4.0
 [0.3.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases
