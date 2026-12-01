@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
 ### 新增
 
 - 投资账户设置脚本 `scripts/abook_config.py`：查看/修改账户设置
@@ -134,6 +136,8 @@
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
 [Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.1.0...HEAD
+[1.2.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.2.0
+[1.1.1]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.1.1
 [1.1.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.1.0
 [1.0.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.0.0
 [0.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.5.0

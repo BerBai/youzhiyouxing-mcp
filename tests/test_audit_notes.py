@@ -17,26 +17,26 @@ def _load(name):
 audit_notes = _load("audit_notes")
 
 NOTES = [
-    {"account": "100008", "date": "2025-03-01", "diff": 1234.56,
+    {"account": "100001", "date": "2025-03-01", "diff": 123.45,
      "status": "acknowledged", "reason": "待认领"},
-    {"account": "100009", "date": "2026-02-15", "diff": 9.88,
+    {"account": "100002", "date": "2026-02-15", "diff": 6.78,
      "status": "explained", "reason": "结息"},
 ]
 
 
 def test_find_note_exact():
-    n = audit_notes.find_note(NOTES, "100008", "2025-03-01", 1234.56)
+    n = audit_notes.find_note(NOTES, "100001", "2025-03-01", 123.45)
     assert n is not None and n["status"] == "acknowledged"
 
 
 def test_find_note_int_account_and_float_tolerance():
-    assert audit_notes.is_noted(NOTES, 100009, "2026-02-15", 9.876)
+    assert audit_notes.is_noted(NOTES, 100002, "2026-02-15", 6.784)
 
 
 def test_find_note_miss():
-    assert not audit_notes.is_noted(NOTES, "100008", "2025-03-02", 1234.56)
-    assert not audit_notes.is_noted(NOTES, "100008", "2025-03-01", 1234.57)
-    assert not audit_notes.is_noted([], "100008", "2025-03-01", 1234.56)
+    assert not audit_notes.is_noted(NOTES, "100001", "2025-03-02", 123.45)
+    assert not audit_notes.is_noted(NOTES, "100001", "2025-03-01", 123.46)
+    assert not audit_notes.is_noted([], "100001", "2025-03-01", 123.45)
 
 
 def test_load_notes_missing_file(tmp_path):
