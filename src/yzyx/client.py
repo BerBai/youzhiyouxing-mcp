@@ -14,8 +14,12 @@ Cookie 文件格式：一行，`_weasley_key=<值>; _weasley_web_user_remember_m
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import ssl
+import sys
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -28,6 +32,62 @@ DEFAULT_COOKIE_FILE = Path.home() / ".config" / "yzyx" / "cookie.txt"
 
 class AuthError(RuntimeError):
     """Cookie 缺失或已失效（被重定向到首页/出现未登录提示）。"""
+
+
+# --- 跨进程串行锁 -----------------------------------------------------------
+# 同一枚 Cookie 令牌同一时刻只允许一个进程使用：多个进程并发拿同一令牌
+# 请求、各自吸收轮换值再回写文件，会互相覆盖出已作废的令牌（实测教训）。
+# 锁文件放在 Cookie 文件旁边；同进程内多 Client 用引用计数共享同一把锁，
+# 避免自锁。等锁超时（默认 120 秒）则放弃加锁继续（并在 stderr 提示），
+# 不让一个卡死的进程把所有定时任务堵死；进程崩溃时 flock 由 OS 自动释放。
+_LOCK_GUARD = threading.Lock()
+_LOCKS_HELD: dict[str, dict] = {}
+
+
+def _acquire_token_lock(cookie_path: Path) -> Path | None:
+    lock_path = cookie_path.with_name(cookie_path.name + ".lock")
+    key = str(lock_path)
+    with _LOCK_GUARD:
+        held = _LOCKS_HELD.get(key)
+        if held is not None:
+            held["count"] += 1
+            return lock_path
+        try:
+            f = open(lock_path, "a+")  # noqa: SIM115 — 句柄随锁生命周期持有
+        except OSError:
+            return None
+        deadline = time.monotonic() + 120.0
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    print(f"警告：等 Cookie 串行锁超时，本次不加锁继续（{lock_path}）",
+                          file=sys.stderr)
+                    f.close()
+                    return None
+                time.sleep(0.25)
+        _LOCKS_HELD[key] = {"count": 1, "file": f}
+        return lock_path
+
+
+def _release_token_lock(lock_path: Path | None) -> None:
+    if lock_path is None:
+        return
+    key = str(lock_path)
+    with _LOCK_GUARD:
+        held = _LOCKS_HELD.get(key)
+        if held is None:
+            return
+        held["count"] -= 1
+        if held["count"] <= 0:
+            del _LOCKS_HELD[key]
+            try:
+                fcntl.flock(held["file"], fcntl.LOCK_UN)
+            except OSError:
+                pass
+            held["file"].close()
 
 
 def load_cookie() -> tuple[str, Path | None]:
@@ -77,6 +137,9 @@ class Client:
             self.cookie, self.cookie_path = cookie, None
         else:
             self.cookie, self.cookie_path = load_cookie()
+        self._auth_failed = False
+        self._lock_path = (_acquire_token_lock(self.cookie_path)
+                           if self.cookie_path is not None else None)
         self.jar = parse_cookie_header(self.cookie)
         # 代理：显式读取环境代理并传参。不能用 trust_env 自动解析——某些环境
         # 的 no_proxy 含 [IPv6] 条目会让 httpx 解析崩溃；也不能无条件直连——
@@ -119,28 +182,37 @@ class Client:
 
     def get_html(self, path: str) -> str:
         resp = self.http.get(path)
-        self._absorb_cookies(resp)
         if resp.status_code in (301, 302, 303, 307, 308):
+            # 鉴权失败：绝不吸收这类响应里的 Cookie（重定向响应会带一枚
+            # 匿名 _weasley_key，吸收回写会污染本地凭证文件），也不回写。
+            self._auth_failed = True
             raise AuthError(
                 f"GET {path} 被重定向到 {resp.headers.get('location', '?')}，"
                 "Cookie 多半已失效，请重新登录后刷新 Cookie 文件。")
+        self._absorb_cookies(resp)
         resp.raise_for_status()
         html = resp.text
         if "你还没登录" in html:
+            self._auth_failed = True
             raise AuthError("页面提示未登录，Cookie 已失效，请重新登录后刷新 Cookie 文件。")
         return html
 
     def close(self):
         # Cookie 来自文件且期间被服务端轮换过：回写最新值，保证下次运行
         # （尤其是 websocket join）不拿着旧 _weasley_key 撞 stale。
-        if self.cookie_path is not None:
+        # 但本次运行出现过鉴权失败时不回写：失败响应里的值不可信。
+        if self.cookie_path is not None and not self._auth_failed:
             try:
                 current = self.cookie_path.read_text(encoding="utf-8").strip()
                 if current != self.cookie:
                     self.cookie_path.write_text(self.cookie + "\n", encoding="utf-8")
             except OSError:
                 pass
-        self.http.close()
+        try:
+            self.http.close()
+        finally:
+            _release_token_lock(getattr(self, "_lock_path", None))
+            self._lock_path = None
 
     def __enter__(self):
         return self

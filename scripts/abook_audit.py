@@ -89,7 +89,7 @@ def replay(stream_rows):
 
 
 async def collect_histories(account_ids):
-    sem = asyncio.Semaphore(5)
+    sem = asyncio.Semaphore(2)
     return await asyncio.gather(*(full_history(Client, aid, sem) for aid in account_ids))
 
 

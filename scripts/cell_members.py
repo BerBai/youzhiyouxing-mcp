@@ -40,7 +40,7 @@ def fetch_member_map(client):
                 out[btn['phx-value-cellid']] = (name, gid)
         return out
 
-    with ThreadPoolExecutor(max_workers=len(CATEGORY_KEYS)) as ex:
+    with ThreadPoolExecutor(max_workers=min(3, len(CATEGORY_KEYS))) as ex:
         maps = list(ex.map(fetch_one, CATEGORY_KEYS))
     merged = {}
     for m in maps:

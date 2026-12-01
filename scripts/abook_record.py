@@ -16,6 +16,7 @@
 import argparse
 import asyncio
 import json
+import random
 import re
 import sys
 import urllib.parse
@@ -160,6 +161,7 @@ async def fetch_recent_rows(client, aid, pages=6, want=None):
             if want is not None and _has(_rows_from(msgs), want[0], want[1]) is not None:
                 break
             before = len(_rows_from(msgs))
+            await asyncio.sleep(random.uniform(0.2, 0.6))
             r = await send(ctopic, 'event', {'type': 'click', 'event': 'more_records', 'value': {}})
             try:
                 reply = await wait_reply(ctopic, r)

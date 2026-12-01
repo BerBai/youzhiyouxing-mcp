@@ -2,7 +2,7 @@
 """有知有行投资记账：多账户并发扫描。
 
 用法（用项目 .venv 的 python 跑）：
-  abook_scan.py --ids 123456,234567 [--grep 示例] [--concurrency 5]
+  abook_scan.py --ids 123456,234567 [--grep 示例] [--concurrency 2]
   abook_scan.py --all [--grep 渠道甲]        # --all 时先经 /abooks 导航拿全部账户 id
 
 每账户输出一行：id | 最新记录行 | 关键词命中。并发连接、内容感知等待，
@@ -101,7 +101,7 @@ def main():
     ap.add_argument('--ids', default=None)
     ap.add_argument('--all', action='store_true')
     ap.add_argument('--grep', action='append', default=[])
-    ap.add_argument('--concurrency', type=int, default=5)
+    ap.add_argument('--concurrency', type=int, default=2)
     args = ap.parse_args()
     if not args.all and not args.ids:
         print('ERROR: 需要 --ids 或 --all')

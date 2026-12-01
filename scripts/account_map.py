@@ -93,7 +93,7 @@ async def rescan_for_name(name):
         ids = await list_account_ids(client)
     finally:
         client.close()
-    sem = asyncio.Semaphore(5)
+    sem = asyncio.Semaphore(2)
     results = await asyncio.gather(*(scan_one(aid, [name], sem) for aid in ids))
     candidates = [aid for aid, _latest, hits in results if hits]
     if not candidates:

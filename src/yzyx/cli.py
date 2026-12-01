@@ -36,7 +36,7 @@ def fetch_inventory(c: Client, only: str | None = None) -> dict:
     # 五个分类页互相独立：并行拉取（共享同一 httpx 连接池），结果按 key 顺序组装。
     if len(keys) > 1:
         from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=len(keys)) as ex:
+        with ThreadPoolExecutor(max_workers=min(3, len(keys))) as ex:
             pages = dict(ex.map(fetch_one, keys))
     else:
         pages = dict([fetch_one(keys[0])])

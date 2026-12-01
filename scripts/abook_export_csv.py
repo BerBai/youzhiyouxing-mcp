@@ -71,7 +71,7 @@ async def fetch_live(ids):
     from abook_backup import full_history
 
     from yzyx.client import Client
-    sem = asyncio.Semaphore(5)
+    sem = asyncio.Semaphore(2)
     results = await asyncio.gather(*[full_history(Client, a, sem) for a in ids])
     return {aid: recs for aid, recs in results if isinstance(recs, list)}
 

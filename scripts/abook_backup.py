@@ -12,6 +12,7 @@
 import argparse
 import asyncio
 import json
+import random
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -43,6 +44,8 @@ async def full_history(client_factory, aid, sem, max_pages=80):
                     if len(rows) == prev:
                         break
                     prev = len(rows)
+                    # 翻页间隔加随机抖动，避免机器匀速请求曲线（收敛项）
+                    await asyncio.sleep(random.uniform(0.3, 0.9))
                     r = await send(ctopic, 'event', {'type': 'click', 'event': 'more_records', 'value': {}})
                     try:
                         rep = await wait_reply(ctopic, r)
@@ -71,7 +74,7 @@ def main():
         overview = parsers.parse_overview(client.get_html('/dashboard'))
         inventory = fetch_inventory(client)
         groups = parsers.parse_abooks(client.get_html('/abooks'))
-        # 每格最近记录（页面渲染范围）：5 路并发
+        # 每格最近记录（页面渲染范围）：3 路并发（已收敛）
         cids = [a['cid'] for a in inventory['accounts']]
 
         def cell_detail(cid):
@@ -80,7 +83,7 @@ def main():
             except Exception as e:  # noqa: BLE001
                 return cid, {'error': str(e)[:120]}
 
-        with ThreadPoolExecutor(max_workers=5) as ex:
+        with ThreadPoolExecutor(max_workers=3) as ex:
             cells = dict(ex.map(cell_detail, cids))
         account_ids = asyncio.run(list_account_ids(client))
     finally:
@@ -95,7 +98,7 @@ def main():
         except (json.JSONDecodeError, OSError):
             pass
 
-    sem = asyncio.Semaphore(5)
+    sem = asyncio.Semaphore(2)
 
     async def collect():
         return await asyncio.gather(*(full_history(Client, aid, sem) for aid in account_ids))
