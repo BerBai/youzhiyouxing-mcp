@@ -4,3 +4,5 @@ __pycache__/
 data/account_map.json
 data/local_config.json
 backups/
+data/watch_state.json
+exports/

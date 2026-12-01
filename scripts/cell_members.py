@@ -56,26 +56,19 @@ def currency_of(text):
     return 'CNY'
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--json', action='store_true')
-    args = ap.parse_args()
-
-    client = Client()
-    try:
-        member_map = fetch_member_map(client)
-        inv = fetch_inventory(client)
-    finally:
-        client.close()
-
+def build_report(member_map, inv):
+    """把成员归属与盘点数据 join 成结构化报表（纯函数，可离线测）。"""
     members = {}
     for a in inv['accounts']:
         name, _gid = member_map.get(a['cid'], ('未分组', ''))
         cur = currency_of(a.get('text', ''))
         amt = float(a['amount'].replace(',', ''))
         m = members.setdefault(name, {'cells': 0, 'categories': {}, 'foreign': {},
-                                      'liabilities_cny': 0.0, 'assets_cny': 0.0})
+                                      'liabilities_cny': 0.0, 'assets_cny': 0.0,
+                                      'detail': []})
         m['cells'] += 1
+        m['detail'].append({'cid': a['cid'], 'name': a['name'], 'category': a['category'],
+                            'amount': amt, 'currency': cur, 'date': a['date']})
         if cur != 'CNY':
             m['foreign'][cur] = round(m['foreign'].get(cur, 0.0) + amt, 2)
             continue
@@ -85,20 +78,54 @@ def main():
             m['assets_cny'] = round(m['assets_cny'] + amt, 2)
             cat = m['categories'].setdefault(a['category'], 0.0)
             m['categories'][a['category']] = round(cat + amt, 2)
+    total_net = 0.0
     for m in members.values():
         m['net_cny'] = round(m['assets_cny'] - m['liabilities_cny'], 2)
+        total_net += m['net_cny']
+    for m in members.values():
+        m['share_pct'] = round(m['net_cny'] / total_net * 100, 1) if total_net else 0.0
+        m['detail'].sort(key=lambda d: -abs(d['amount']))
+    return members
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--json', action='store_true')
+    ap.add_argument('--detail', action='store_true', help='逐格列出明细并标注久未更新')
+    ap.add_argument('--stale-days', type=int, default=90)
+    args = ap.parse_args()
+
+    client = Client()
+    try:
+        member_map = fetch_member_map(client)
+        inv = fetch_inventory(client)
+    finally:
+        client.close()
+    members = build_report(member_map, inv)
 
     if args.json:
         print(json.dumps(members, ensure_ascii=False, indent=1))
         return 0
+    from datetime import date
+    today = date.today()
     order = sorted(members.items(), key=lambda kv: -kv[1]['net_cny'])
     for name, m in order:
-        print(f"{name}: 净额 ¥{m['net_cny']:,.2f}（资产 {m['assets_cny']:,.2f} − 负债 "
-              f"{m['liabilities_cny']:,.2f}）· {m['cells']} 个格子")
+        print(f"{name}: 净额 ¥{m['net_cny']:,.2f}（占总净值 {m['share_pct']}% · "
+              f"资产 {m['assets_cny']:,.2f} − 负债 {m['liabilities_cny']:,.2f}）· {m['cells']} 个格子")
         for cat, v in sorted(m['categories'].items(), key=lambda kv: -kv[1]):
             print(f'    {cat}: ¥{v:,.2f}')
         for cur, v in m['foreign'].items():
             print(f'    外币（{cur}）: {v:,.2f}（未折算）')
+        if args.detail:
+            for d in m['detail']:
+                stale = ''
+                try:
+                    days = (today - date.fromisoformat(d['date'])).days
+                    if days > args.stale_days:
+                        stale = f' · 久未更新 {days} 天'
+                except ValueError:
+                    pass
+                print(f"      - {d['name']}（{d['category']}）{d['currency']} {d['amount']:,.2f} · {d['date']}{stale}")
     return 0
 
 

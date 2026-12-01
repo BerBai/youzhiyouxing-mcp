@@ -5,6 +5,27 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-01
+
+第三档：集成与观测能力补齐。
+
+### 新增
+
+- MCP 资源：`yzyx://overview`、`yzyx://inventory`、`yzyx://groups`
+  与模板 `yzyx://cell/{cid}`，内容与对应工具一致，供其他 Agent
+  直接引用快照
+- 记录 CSV 导出 `scripts/abook_export_csv.py`：按账户导出历史记录
+  （快照行含各渠道金额），支持在线与 `--from-backup` 离线导出
+- 月度净值趋势 `scripts/abook_trend.py`：月末总余额、净流入、
+  快照调整与累计净流入；`--income-monthly` 给出时附储蓄率
+- 异常巡检 `scripts/abook_watch.py`：关联格不一致、缴存分段差额、
+  久未更新三类信号；基线存本地状态文件，只报告新信号
+
+### 改进
+
+- 分成员报表 `scripts/cell_members.py` 深化：新增各成员占总净值
+  比例与 `--detail` 逐格明细（按金额排序、标注久未更新天数）
+
 ## [1.0.0] - 2026-12-01
 
 第二档完成：分析类功能齐备，版本升至 1.0.0。
@@ -89,7 +110,8 @@
 - 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
-[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.1.0
 [1.0.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.0.0
 [0.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.5.0
 [0.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v0.4.0
