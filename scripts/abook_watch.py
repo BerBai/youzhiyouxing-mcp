@@ -26,14 +26,20 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / 'scripts'))
 sys.path.insert(0, str(_ROOT / 'src'))
 
+import audit_notes
 from abook_audit import replay
 
 STATE_PATH = _ROOT / 'data' / 'watch_state.json'
 EPS = 0.005
 
 
-def compute_signals(inventory_accounts, histories, account_map, stale_days, today):
-    """返回信号 dict: key -> 人类可读描述（纯函数，可离线测）。"""
+def compute_signals(inventory_accounts, histories, account_map, stale_days, today,
+                    notes=None):
+    """返回信号 dict: key -> 人类可读描述（纯函数，可离线测）。
+
+    notes 为对账标注（audit_notes.load_notes()）：已标注的缴存差额
+    不再产生 diff 信号。
+    """
     signals = {}
     inv_by_cid = {a['cid']: a for a in inventory_accounts}
     for aid, entry in account_map.get('accounts', {}).items():
@@ -48,7 +54,8 @@ def compute_signals(inventory_accounts, histories, account_map, stale_days, toda
                 f"关联格不一致 {entry.get('name') or aid}：重放 {final:,.2f} ≠ 盘点 {inv_amt:,.2f}")
         if entry.get('kind') == 'contribution':
             for d_date, d in diffs:
-                if abs(d) >= 0.01:
+                if abs(d) >= 0.01 and not audit_notes.is_noted(
+                        notes or [], aid, d_date, d):
                     signals[f'diff:{aid}:{d_date}:{d:+.2f}'] = (
                         f"缴存分段差额 {entry.get('name') or aid} {d_date} {d:+,.2f}")
     for a in inventory_accounts:
@@ -111,7 +118,8 @@ def main():
         print(f'ERROR {type(e).__name__}: {str(e)[:200]}')
         return 2
 
-    signals = compute_signals(inv_accounts, histories, load_map(), args.stale_days, today)
+    signals = compute_signals(inv_accounts, histories, load_map(), args.stale_days,
+                              today, notes=audit_notes.load_notes())
     state = None
     if STATE_PATH.exists():
         try:

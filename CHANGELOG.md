@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 投资账户设置脚本 `scripts/abook_config.py`：查看/修改账户设置
+  （名称、备注、四笔钱、币种、期限、预期年化、所属分组、视角）。
+  实测两个坑已写进脚本：先 validate 再 update 不生效（直接提交）；
+  部分提交会清空所属分组（必须全字段回填，解析不全一律中止）
+- 对账差额标注 `scripts/audit_notes.py` + `scripts/abook_notes.py`：
+  按 (账户, 日期, 差额) 标注已知差额（acknowledged / explained），
+  `abook_audit.py` 对已标注差额单列展示、不计硬信号，
+  `abook_watch.py` 不再为已标注差额产生新信号；标注文件本地存放、不入库
+
 ## [1.1.1] - 2026-12-01
 
 ### 变更（请求收敛与令牌安全）

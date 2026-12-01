@@ -5,4 +5,5 @@ data/account_map.json
 data/local_config.json
 backups/
 data/watch_state.json
+data/audit_notes.json
 exports/

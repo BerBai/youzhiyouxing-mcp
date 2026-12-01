@@ -32,6 +32,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / 'scripts'))
 sys.path.insert(0, str(_ROOT / 'src'))
 
+import audit_notes
 from abook_backup import full_history
 from abook_scan import list_account_ids
 
@@ -145,6 +146,8 @@ def main():
               f"{'一致' if ok else f'差 {diff}'}")
 
     print('== 缴存类账户分段校验（差额 = 疑似漏记） ==')
+    notes = audit_notes.load_notes()
+    noted = 0
     contrib = [aid for aid in account_ids if kinds.get(aid) == 'contribution']
     if not contrib:
         print('  （账户映射里没有缴存类账户）')
@@ -154,11 +157,20 @@ def main():
             hard += 1
             continue
         _, final, diffs, _ = results[aid]
-        if diffs:
-            hard += len(diffs)
-            for d, df in diffs:
+        fresh = []
+        for d, df in diffs:
+            note = audit_notes.find_note(notes, aid, d, df)
+            if note:
+                noted += 1
+                print(f"  [{names.get(aid) or aid}] {d} 快照差额 {df} · 已标注"
+                      f"（{note.get('status')}：{note.get('reason')}）")
+            else:
+                fresh.append((d, df))
+        if fresh:
+            hard += len(fresh)
+            for d, df in fresh:
                 print(f'  [{names.get(aid) or aid}] {d} 快照差额 {df}')
-        else:
+        elif not diffs:
             print(f'  [{names.get(aid) or aid}] 全部分段一致 · 余额 {final}')
 
     print('== 全部账户重放一览 ==')
@@ -197,7 +209,8 @@ def main():
     if read_errors:
         print(f'结论: {read_errors} 个账户读取失败')
         return 2
-    print(f"结论: {'发现 ' + str(hard) + ' 处硬不一致' if hard else '硬信号全部通过'}")
+    print(f"结论: {'发现 ' + str(hard) + ' 处硬不一致' if hard else '硬信号全部通过'}"
+          f"{f'（另有 {noted} 处差额已标注，不计硬信号）' if noted else ''}")
     return 1 if hard else 0
 
 

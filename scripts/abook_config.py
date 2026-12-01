@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""有知有行投资记账：账户设置查看与修改（2026-12-01 实测打通）。
+
+通道：账户页子 LiveView 的 show_account_settings 打开设置弹窗，
+表单 phx-submit="update_account"（cid=1），字段共 8 个：
+name / memo / four_money / currency / expected_investment_term /
+expected_annualized_returns / view_ids[] / perspective。
+
+两个实测坑（都验过）：
+1. 先 validate_form 再 update_account，改名不生效；直接提交
+   update_account 才行。本脚本不发 validate_form。
+2. 部分提交会把 view_ids 清空（标量字段会保留，分组不会）——
+   所以 set 必须全字段回填：先读当前值，只覆盖点名字段，
+   其余原样提交。任何字段解析不全（memo 无法确认是空的也算）
+   一律中止、不写入。
+
+用法（用项目 .venv 的 python 跑）：
+  abook_config.py show --name 示例账户
+  abook_config.py show --id 123456
+  abook_config.py set --name 示例账户 --name-to 新名字 --yes
+  abook_config.py set --id 123456 --four-money LONGTERM --yes
+
+set 可改：--name-to / --memo / --four-money / --currency /
+--term / --returns / --perspective / --view-ids 72575,410527
+写后会新开会话读回设置逐字段核对。不提供删除/归档入口。
+"""
+import argparse
+import asyncio
+import json
+import re
+import sys
+import urllib.parse
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_ROOT / 'scripts'))
+sys.path.insert(0, str(_ROOT / 'src'))
+
+from abook_record import _connect, _drain, _rows_from
+
+from yzyx.client import Client
+
+FIELDS = ('name', 'memo', 'four_money', 'currency', 'expected_investment_term',
+          'expected_annualized_returns', 'view_ids', 'perspective')
+_INPUT_FIELDS = ('name', 'expected_annualized_returns')
+_SELECT_FIELDS = ('four_money', 'currency', 'expected_investment_term', 'perspective')
+_MEMO_NOISE = ('update_account[memo]', 'update_account_memo', 'border-zinc-300',
+               'focus:border-zinc-400', '记录这个资产的用途或计划', 'rows=', 'id=', 'name=')
+
+
+def parse_settings(msgs):
+    """从 show_account_settings 的消息流里解析设置表单当前值（纯函数）。
+
+    返回 dict；解析不到的字段不出现在 dict 里（调用方据此中止写入）。
+    memo 仅在能确认内容时给出：区域内除已知属性噪声外还有别的
+    文本时，认为 memo 非空且无法可靠解析，不返回 memo 键。
+    """
+    s = json.dumps(msgs, ensure_ascii=False).replace('\\"', '"')
+    values = {}
+    for f in _INPUT_FIELDS:
+        idx = s.find(f'name="update_account[{f}]"')
+        if idx < 0:
+            continue
+        m = re.search(r'value="([^"]*)"', s[idx:idx + 900])
+        if m:
+            values[f] = m.group(1)
+    for f in _SELECT_FIELDS:
+        idx = s.find(f'name="update_account[{f}]"')
+        if idx < 0:
+            continue
+        m = re.search(r'<option selected value="([^"]+)"', s[idx:idx + 1500])
+        if m:
+            values[f] = m.group(1)
+    # view_ids：动态行 [name, id, name, id, ..., ' checked', '', 分组名]
+    checked = []
+
+    def walk(o):
+        if isinstance(o, list):
+            if o and isinstance(o[0], str) and 'view_ids' in o[0] \
+                    and any(isinstance(x, str) and x.strip() == 'checked' for x in o):
+                checked.append(o[1])
+            for x in o:
+                walk(x)
+        elif isinstance(o, dict):
+            for v in o.values():
+                walk(v)
+
+    walk(msgs)
+    if 'update_account[view_ids][]' in s:
+        values['view_ids'] = checked
+    # memo：取 memo 锚点到 four_money 锚点之间的区域，剔除噪声后应为空
+    i1 = s.find('name="update_account[memo]"')
+    i2 = s.find('name="update_account[four_money]"', i1 + 1 if i1 >= 0 else 0)
+    if i1 >= 0 and i2 > i1:
+        region = s[i1:i2]
+        texts = re.findall(r'"([^"<>]{1,200})"', region)
+        rest = []
+        for t in texts:
+            t = t.strip()
+            if len(t) < 2 or not re.search(r'[一-鿿A-Za-z]{2,}', t):
+                continue
+            if 'update_account' in t or any(n in t for n in _MEMO_NOISE):
+                continue
+            if any(k in t for k in ('block', 'rounded', 'phx-', 'focus:', 'border-',
+                                    'text-zinc', 'leading-', 'font-semibold',
+                                    'min-h-', 'mt-2', 'w-full')):
+                continue
+            rest.append(t)
+        if not rest:
+            values['memo'] = ''
+    return values
+
+
+async def _collect(ws, msgs, secs=7.0):
+    loop = asyncio.get_running_loop()
+    end = loop.time() + secs
+    while loop.time() < end:
+        try:
+            msg = json.loads(await asyncio.wait_for(ws.recv(), 2.0))
+            msgs.append(msg)
+        except TimeoutError:
+            pass
+
+
+async def read_settings(client, aid):
+    ws, ctopic, send, _wait, child_reply = await _connect(client, aid)
+    msgs = [child_reply]
+    try:
+        await _drain(ws, ctopic, msgs, lambda m: len(_rows_from(m)) > 0)
+        await send(ctopic, 'event', {'type': 'click', 'event': 'show_account_settings',
+                                     'value': {}})
+        await _collect(ws, msgs)
+        return parse_settings(msgs)
+    finally:
+        await ws.close()
+
+
+async def submit_settings(client, aid, values):
+    """全字段提交 update_account（不先 validate，见文件头坑 1）。"""
+    ws, ctopic, send, wait_reply, child_reply = await _connect(client, aid)
+    try:
+        await _drain(ws, ctopic, [child_reply], lambda m: len(_rows_from(m)) > 0)
+        await send(ctopic, 'event', {'type': 'click', 'event': 'show_account_settings',
+                                     'value': {}})
+        await _collect(ws, [], secs=4.0)
+        form = {
+            'update_account[name]': values['name'],
+            'update_account[memo]': values['memo'],
+            'update_account[four_money]': values['four_money'],
+            'update_account[currency]': values['currency'],
+            'update_account[expected_investment_term]':
+                values['expected_investment_term'],
+            'update_account[expected_annualized_returns]':
+                values['expected_annualized_returns'],
+            'update_account[view_ids][]': values['view_ids'],
+            'update_account[perspective]': values['perspective'],
+        }
+        enc = urllib.parse.urlencode(form, doseq=True)
+        r = await send(ctopic, 'event', {'type': 'form', 'event': 'update_account',
+                                         'value': enc, 'cid': 1})
+        rep = await wait_reply(ctopic, r)
+        if rep[4].get('status') != 'ok':
+            raise RuntimeError(f"update_account 未通过：{rep[4].get('response')}")
+        await _collect(ws, [], secs=3.0)
+    finally:
+        await ws.close()
+
+
+def resolve_name(name):
+    p = _ROOT / 'data' / 'account_map.json'
+    if not p.exists():
+        return None
+    try:
+        m = json.loads(p.read_text(encoding='utf-8'))
+    except (json.JSONDecodeError, OSError):
+        return None
+    for aid, e in m.get('accounts', {}).items():
+        if e.get('name') == name or name in (e.get('channels') or []):
+            return aid
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    for cmd in ('show', 'set'):
+        p = sub.add_parser(cmd)
+        p.add_argument('--id')
+        p.add_argument('--name')
+        if cmd == 'set':
+            p.add_argument('--loc', help='按现名定位账户（与 --id 二选一）')
+            p.add_argument('--name-to', dest='name')
+            p.add_argument('--memo')
+            p.add_argument('--four-money', dest='four_money')
+            p.add_argument('--currency')
+            p.add_argument('--term', dest='expected_investment_term')
+            p.add_argument('--returns', dest='expected_annualized_returns')
+            p.add_argument('--perspective')
+            p.add_argument('--view-ids', dest='view_ids')
+            p.add_argument('--yes', action='store_true')
+    args = ap.parse_args()
+
+    # show 用 --name 定位；set 的 --name 被新名占用，定位用 --id 或 --loc。
+    aid = args.id
+    if args.cmd == 'show' and not aid and args.name:
+        aid = resolve_name(args.name)
+    if args.cmd == 'set':
+        loc = getattr(args, 'loc', None)
+        if not aid and loc:
+            aid = resolve_name(loc)
+    if not aid:
+        print('ERROR: 需要 --id，或 show 时用 --name、set 时用 --loc <现名> 定位')
+        return 2
+
+    client = Client()
+    try:
+        values = asyncio.run(read_settings(client, aid))
+        if args.cmd == 'show':
+            if not values:
+                print('未能解析出设置表单（页面结构可能有变化）')
+                return 1
+            for f in FIELDS:
+                print(f'  {f}: {values.get(f)}')
+            return 0
+
+        overrides = {}
+        if args.name is not None:
+            overrides['name'] = args.name
+        if args.memo is not None:
+            overrides['memo'] = args.memo
+        if args.four_money is not None:
+            overrides['four_money'] = args.four_money
+        if args.currency is not None:
+            overrides['currency'] = args.currency
+        if args.expected_investment_term is not None:
+            overrides['expected_investment_term'] = args.expected_investment_term
+        if args.expected_annualized_returns is not None:
+            overrides['expected_annualized_returns'] = \
+                args.expected_annualized_returns
+        if args.perspective is not None:
+            overrides['perspective'] = args.perspective
+        if args.view_ids is not None:
+            overrides['view_ids'] = [v.strip() for v in args.view_ids.split(',')
+                                     if v.strip()]
+        if not overrides:
+            print('ERROR: 没有指定要改的字段')
+            return 2
+        if not args.yes:
+            print('ERROR: 修改需带 --yes 确认')
+            return 2
+        missing = [f for f in FIELDS if f not in values]
+        if missing:
+            print(f'ERROR: 当前值解析不全，缺字段 {missing}，已中止（未写入）。'
+                  '（memo 非空且无法可靠解析时也会中止）')
+            return 1
+        new_values = {**values, **overrides}
+        asyncio.run(submit_settings(client, aid, new_values))
+        after = asyncio.run(read_settings(client, aid))
+        bad = [f for f in FIELDS if str(after.get(f)) != str(new_values.get(f))]
+        if bad:
+            print(f'ERROR: 读回核对不一致字段 {bad}：{ {f: after.get(f) for f in bad} }')
+            return 1
+        for f, v in overrides.items():
+            print(f'  {f}: {values.get(f)} -> {v}')
+        print('读回验证: 全部字段一致')
+        return 0
+    finally:
+        client.close()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
