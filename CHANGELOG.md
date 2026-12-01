@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `scripts/cashflow.py` 支持 `--year`：明细页带 year 参数可静态读
+  任意年份（实测 2025 有数据、2027 空预算优雅输出），多年逗号分隔
+  逐年输出；非当前年的汇总改从明细页「收入预估/支出预估」解析
+- 资产月历报表 `scripts/balance_calendar.py`：按分类的当前金额、
+  年度增减与逐月金额（静态页固定全部成员+当前年，切换需 LiveView）
+- 四笔钱报表 `scripts/four_money.py`：三类汇总/占比/逐项资产
+- 心理账户报表 `scripts/goals_report.py`：金额、本月变动、目标
+  时间、进度（关联账户明细为点选交互，未覆盖）
+- 保单报表 `scripts/insurances.py`：份数、年保费、清单（列表口径）
+- 投资分组明细 `scripts/abook_groups_detail.py`：分组页 LiveView
+  导航 diff 给出本组成员行数据（名称/币种/余额/累计收益）；
+  已归档账户不在成员名单内（其金额仍可能计入分组总资产）
+
 ## [1.2.0] - 2026-12-01
 
 ### 新增
