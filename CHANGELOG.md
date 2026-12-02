@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-02
+
 ### 新增
 
 - `scripts/abook_edit_record.py`：投资记账已有记录的定位 / 查看 /
@@ -205,6 +207,7 @@
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
 [Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.1.0...HEAD
+[1.6.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.6.0
 [1.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.5.0
 [1.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.4.0
 [1.3.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.3.0

@@ -1,6 +1,6 @@
 [project]
 name = "yzyx"
-version = "1.5.0"
+version = "1.6.0"
 description = "有知有行网页版（yx.youzhiyouxing.cn）CLI + MCP：Cookie + 服务端渲染 HTML 解析读取，Phoenix Channels 新增记录（硬禁删除）"
 requires-python = ">=3.11"
 dependencies = ["httpx>=0.27", "beautifulsoup4>=4.12", "mcp>=1.0,<2", "websockets>=12"]
