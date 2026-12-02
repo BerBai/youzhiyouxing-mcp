@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `scripts/abook_search.py`：全局记录搜索（关键词/金额/日期/类型，
+  数据源为最近一份全量备份）
+- `scripts/abook_performance.py`：逐账户绩效——XIRR（端点法，首个
+  快照高出流量部分计期初投入）、时间加权收益率、累计收益与快照
+  调整单列；`--benchmark` 附沪深300同期涨幅（腾讯行情，失败跳过）
+- `scripts/goals_forecast.py`：心理账户达成预测（目标金额由进度
+  反推并标注约数、达标所需月供、按本月变动外推的预计达成日，
+  `--monthly` 可覆盖推算速度）
+- 汇率折算：新增 `src/yzyx/fx.py`（Frankfurter 主源、er-api 备源）；
+  `cell_members.py` 与 `four_money.py` 加 `--fx` 给出折人民币口径
+- MCP 工具扩至 17 个：新增 yzyx_search、yzyx_performance、
+  yzyx_goals_forecast；yzyx_members / yzyx_four_money 加 fx 参数
+
+### 说明
+
+- 资产月历（balance_calendar）为站点聚合口径、币种构成不可知，
+  本版未加折算；折算只做在构成已知的分成员与四笔钱两处
+
 ## [1.4.0] - 2026-12-01
 
 ### 新增

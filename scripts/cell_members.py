@@ -93,6 +93,8 @@ def main():
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--detail', action='store_true', help='逐格列出明细并标注久未更新')
     ap.add_argument('--stale-days', type=int, default=90)
+    ap.add_argument('--fx', action='store_true',
+                    help='外币按公开参考汇率折人民币，给出折算后净额')
     args = ap.parse_args()
 
     client = Client()
@@ -103,19 +105,42 @@ def main():
         client.close()
     members = build_report(member_map, inv)
 
+    if args.fx:
+        from yzyx.fx import fetch_rates
+        fx = fetch_rates()
+        if fx:
+            for m in members.values():
+                conv = sum(v * fx['rates'].get(cur, 0.0)
+                           for cur, v in m['foreign'].items())
+                m['foreign_cny'] = round(conv, 2)
+                m['net_total_cny'] = round(m['net_cny'] + conv, 2)
+            members['_fx'] = fx
+        else:
+            print('注：汇率拉取失败，外币未折算')
+
     if args.json:
         print(json.dumps(members, ensure_ascii=False, indent=1))
         return 0
     from datetime import date
     today = date.today()
-    order = sorted(members.items(), key=lambda kv: -kv[1]['net_cny'])
+    if '_fx' in members:
+        fx = members['_fx']
+        print(f"汇率：USD {fx['rates']['USD']:.4f} · HKD {fx['rates']['HKD']:.4f}"
+              f"（{fx['source']}，{fx['date']}）")
+    order = sorted(((k, v) for k, v in members.items() if not k.startswith('_')),
+                   key=lambda kv: -kv[1]['net_cny'])
     for name, m in order:
         print(f"{name}: 净额 ¥{m['net_cny']:,.2f}（占总净值 {m['share_pct']}% · "
               f"资产 {m['assets_cny']:,.2f} − 负债 {m['liabilities_cny']:,.2f}）· {m['cells']} 个格子")
         for cat, v in sorted(m['categories'].items(), key=lambda kv: -kv[1]):
             print(f'    {cat}: ¥{v:,.2f}')
         for cur, v in m['foreign'].items():
-            print(f'    外币（{cur}）: {v:,.2f}（未折算）')
+            extra = ''
+            if 'foreign_cny' in m:
+                extra = "（折人民币计入下方折算净额）"
+            print(f'    外币（{cur}）: {v:,.2f}{extra}')
+        if 'net_total_cny' in m:
+            print(f'    折算后净额：¥{m["net_total_cny"]:,.2f}')
         if args.detail:
             for d in m['detail']:
                 stale = ''

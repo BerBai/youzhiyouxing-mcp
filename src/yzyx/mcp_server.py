@@ -17,6 +17,9 @@
   yzyx_four_money()          四笔钱配置
   yzyx_goals()               心理账户（目标/进度）
   yzyx_insurances()          保单管理（份数/年保费/清单）
+  yzyx_search(...)           全局记录搜索（基于最近备份）
+  yzyx_performance(id?)      逐账户绩效（XIRR/TWR/累计收益，基于最近备份）
+  yzyx_goals_forecast()      心理账户达成预测（所需月供/预计达成日）
 
 资源（只读，供其他 Agent 直接引用快照）：
   yzyx://overview            家庭总览
@@ -129,10 +132,10 @@ def yzyx_cashflow(year: str = "") -> str:
 
 
 @mcp.tool()
-def yzyx_members() -> str:
-    """【只读】分成员盘点汇总：按家庭成员的分类小计、负债与人民币净额占比（外币单列未折算）。"""
+def yzyx_members(fx: bool = False) -> str:
+    """【只读】分成员盘点汇总：按家庭成员的分类小计、负债与人民币净额占比。fx=true 时外币按公开参考汇率折人民币并给出折算后净额（默认外币单列未折算）。"""
     from .script_bridge import run_script_json
-    return run_script_json("cell_members.py", ["--json"], timeout=300)
+    return run_script_json("cell_members.py", ["--json"] + (["--fx"] if fx else []), timeout=300)
 
 
 @mcp.tool()
@@ -143,10 +146,45 @@ def yzyx_calendar() -> str:
 
 
 @mcp.tool()
-def yzyx_four_money() -> str:
-    """【只读】四笔钱配置：活钱/稳健/长期/保险的汇总、占比与逐项资产（成员/币种/金额）。"""
+def yzyx_four_money(fx: bool = False) -> str:
+    """【只读】四笔钱配置：活钱/稳健/长期/保险的汇总、占比与逐项资产（成员/币种/金额）。fx=true 时每类另给折人民币总计。"""
     from .script_bridge import run_script_json
-    return run_script_json("four_money.py", ["--json"], timeout=300)
+    return run_script_json("four_money.py", ["--json"] + (["--fx"] if fx else []), timeout=300)
+
+
+@mcp.tool()
+def yzyx_search(query: str = "", amount: float = 0, date_from: str = "",
+                date_to: str = "", record_type: str = "") -> str:
+    """【只读】全局记录搜索：在最近一份全量备份里跨全部投资账户检索记录。query 匹配渠道/备注/类型任意字段；amount>0 时按金额绝对值精确匹配；date_from/date_to 为 YYYY-MM-DD；record_type 可选 投入/转出/快照。备份之后的新记录需先刷新备份。"""
+    from .script_bridge import run_script_json
+    args = ["--json"]
+    if query:
+        args.append(query)
+    if amount:
+        args += ["--amount", str(amount)]
+    if date_from:
+        args += ["--from", date_from]
+    if date_to:
+        args += ["--to", date_to]
+    if record_type:
+        args += ["--type", record_type]
+    return run_script_json("abook_search.py", args, timeout=120)
+
+
+@mcp.tool()
+def yzyx_performance(account_id: str = "", benchmark: bool = False) -> str:
+    """【只读】逐账户绩效（基于最近一份全量备份）：余额、累计净投入、累计收益（快照调整单列）、XIRR 年化与时间加权收益率。account_id 空=全部账户；benchmark=true 时附沪深300同期涨幅。缴存类账户的快照调整多为未记录入账，XIRR 仅供参考。"""
+    from .script_bridge import run_script_json
+    args = ["--json"] + (["--account", account_id] if account_id else []) \
+        + (["--benchmark"] if benchmark else [])
+    return run_script_json("abook_performance.py", args, timeout=300)
+
+
+@mcp.tool()
+def yzyx_goals_forecast() -> str:
+    """【只读】心理账户达成预测：目标金额（由进度反推的约数）、按目标日达标所需月供、按本月变动外推的预计达成日（本月变动含市场涨跌，单月噪声大，仅供参考）。"""
+    from .script_bridge import run_script_json
+    return run_script_json("goals_forecast.py", ["--json"], timeout=300)
 
 
 @mcp.tool()

@@ -62,6 +62,8 @@ def parse_four_money(soup):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--fx', action='store_true',
+                    help='外币按公开参考汇率折人民币，给出每类折算总计')
     args = ap.parse_args()
 
     client = Client()
@@ -75,18 +77,35 @@ def main():
     m = re.search(r'已标记\s+(\d+)\s*项', text)
     marked = int(m.group(1)) if m else None
 
+    fx = None
+    if args.fx:
+        from yzyx.fx import fetch_rates, to_cny
+        fx = fetch_rates()
+        if fx:
+            rates = fx['rates']
+            for d in data.values():
+                conv = [to_cny(i['amount'], i['currency'],
+                               {'rates': rates}) for i in d['items']]
+                d['total_cny'] = round(sum(x for x in conv if x is not None), 2)
+        else:
+            print('注：汇率拉取失败，外币未折算')
+
     if args.json:
-        print(json.dumps({'marked': marked, 'buckets': data},
+        print(json.dumps({'marked': marked, 'buckets': data, 'fx': fx},
                          ensure_ascii=False, indent=1))
         return 0
     print(f'四笔钱配置（已标记 {marked} 项）' if marked is not None else '四笔钱配置')
+    if fx:
+        print(f"汇率：USD {fx['rates']['USD']:.4f} · HKD {fx['rates']['HKD']:.4f}"
+              f"（{fx['source']}，{fx['date']}）")
     for bucket in BUCKETS:
         d = data.get(bucket)
         if not d:
             if bucket == '保险':
                 print('  保险: 暂无（未添加保险项目）')
             continue
-        print(f"  {bucket}: 总计 {d['total']:,.2f} 元 · {d['pct']:.2f}% · {len(d['items'])} 项")
+        extra = f" · 折人民币 {d['total_cny']:,.2f}" if 'total_cny' in d else ''
+        print(f"  {bucket}: 总计 {d['total']:,.2f} 元 · {d['pct']:.2f}% · {len(d['items'])} 项{extra}")
         for i in d['items']:
             print(f"    - {i['name']}（{i['member']}）{i['currency']} {i['amount']:,.2f}")
     return 0
