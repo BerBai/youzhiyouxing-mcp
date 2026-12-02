@@ -101,6 +101,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stale-days', type=int, default=60)
     ap.add_argument('--from-backup')
+    ap.add_argument('--json', action='store_true', help='JSON 输出（MCP 桥用）')
+    ap.add_argument('--read-only', action='store_true',
+                    help='只读模式：不写状态文件、不种基线，只报告当前信号与（已有基线时的）新信号')
     args = ap.parse_args()
 
     try:
@@ -115,7 +118,12 @@ def main():
             inv_accounts, histories = asyncio.run(fetch_live())
             today = date.today()
     except Exception as e:  # noqa: BLE001 — 巡检失败要显式报错（含 Cookie 失效）
-        print(f'ERROR {type(e).__name__}: {str(e)[:200]}')
+        if args.json:
+            print(json.dumps({'error': 'fetch_failed',
+                              'message': f'{type(e).__name__}: {str(e)[:200]}'},
+                             ensure_ascii=False))
+        else:
+            print(f'ERROR {type(e).__name__}: {str(e)[:200]}')
         return 2
 
     signals = compute_signals(inv_accounts, histories, load_map(), args.stale_days,
@@ -126,11 +134,32 @@ def main():
             state = json.loads(STATE_PATH.read_text(encoding='utf-8'))
         except (json.JSONDecodeError, OSError):
             state = None
+    if args.read_only:
+        seen = set(state.get('seen', [])) if state else None
+        new_keys = sorted(set(signals) - seen) if seen is not None else None
+        if args.json:
+            print(json.dumps({
+                'read_only': True, 'baseline_exists': state is not None,
+                'signals': [{'key': k, 'text': signals[k]} for k in sorted(signals)],
+                'new': ([{'key': k, 'text': signals[k]} for k in new_keys]
+                        if new_keys is not None else None),
+            }, ensure_ascii=False, indent=1))
+        else:
+            print(f'READ_ONLY 当前信号 {len(signals)}'
+                  + (f'，其中新信号 {len(new_keys)}' if new_keys is not None
+                     else '，无基线可比'))
+            for k in new_keys or []:
+                print(f'  NEW {signals[k]}')
+        return 0
     if state is None:
         STATE_PATH.write_text(json.dumps(
             {'seen': sorted(signals), 'updated_at': date.today().isoformat()},
             ensure_ascii=False, indent=1), encoding='utf-8')
-        print(f'BASELINE {len(signals)} signals recorded')
+        if args.json:
+            print(json.dumps({'baseline_created': True, 'count': len(signals)},
+                             ensure_ascii=False))
+        else:
+            print(f'BASELINE {len(signals)} signals recorded')
         return 0
     seen = set(state.get('seen', []))
     new_keys = sorted(set(signals) - seen)
@@ -138,6 +167,13 @@ def main():
     STATE_PATH.write_text(json.dumps(
         {'seen': sorted(signals), 'updated_at': date.today().isoformat()},
         ensure_ascii=False, indent=1), encoding='utf-8')
+    if args.json:
+        print(json.dumps({
+            'baseline_created': False,
+            'new': [{'key': k, 'text': signals[k]} for k in new_keys],
+            'known_count': len(signals), 'resolved': resolved,
+        }, ensure_ascii=False, indent=1))
+        return 0
     if not new_keys:
         print(f'NO_CHANGE（已知信号 {len(signals)}，已消解 {len(resolved)}）')
         return 0

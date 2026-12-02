@@ -5,6 +5,46 @@
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-02
+
+### 新增
+
+- 月度财务简报 `scripts/monthly_report.py`：按月聚合归因
+  （abook_attribution）、趋势（abook_trend）、绩效
+  （abook_performance）、现金流预算（cashflow）与巡检信号
+  （abook_watch.compute_signals 纯函数现算，只读本地状态文件
+  区分新/已知信号，不写状态、不种基线），拼成一页 Markdown
+  简报，含「Δ = 净流入 + 快照调整 + 期初项」恒等式校验；
+  支持 `--month YYYY-MM`（默认上个月）、`--from-backup` 离线
+  模式与 `--json`。MCP 新增 `yzyx_monthly_report` 工具
+- MCP 写扩容第二波（19 → 28 工具中的写部分）：
+  `yzyx_cashflow_write`（现金流预算项 list/show/set/create）、
+  `yzyx_goals_write`（心理账户 list/show/create/edit）、
+  `yzyx_abook_config`（投资账户设置 show/set、归档/取消归档）；
+  cashflow_write / goals_write / abook_config 三脚本补 `--json`
+  模式（不套用本地默认配置，参数须显式给出，防串账）
+- 现金流预算项与心理账户的脚本层 delete 子命令
+  （cashflow_write delete 走 delete_cell 事件、goals_write
+  delete 走 delete_account 事件；均须 --yes、写后读回核对；
+  按既有政策不进 MCP）
+- 未来现金流推演 `scripts/cashflow_forecast.py`：起始可用现金、
+  月工资、月日常支出，叠加一次性事件（月份=金额，可多次）与
+  定期月支出（起始月=金额，可多次），逐月输出月初/收入/支出/
+  月末余额并标出最低点月份与月末为负的月份；纯本地计算不连
+  站点，支持 `--json`。MCP 新增 `yzyx_cashflow_forecast` 工具
+- 运维只读进 MCP：`yzyx_audit`（全量对账）、`yzyx_watch`
+  （异常巡检，只读模式）、`yzyx_attribution`（资产归因）、
+  `yzyx_trend`（月度净值趋势）。为此 `abook_audit.py` 重构为
+  run_audit 结构化计算 + 文本/JSON 双渲染（`--json` 模式下
+  出报告即退出 0，硬不一致看 hard 字段，读取失败仍退出 2）；
+  `abook_watch.py` 新增 `--read-only`（不写状态文件、不种
+  基线）与 `--json`
+
+### 说明
+
+- MCP 工具总数 19 → 28（新增 9 个）；删除类操作仍只在脚本层，
+  MCP 不提供删除工具的政策不变
+
 ## [1.7.0] - 2026-12-02
 
 ### 新增

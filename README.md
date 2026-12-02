@@ -23,8 +23,17 @@ MCP 另有只读桥接工具（经子进程桥调用 `scripts/` 的 --json 模�
 保单、`yzyx_search` 全局搜索、`yzyx_performance` 逐账户绩效、
 `yzyx_goals_forecast` 心理账户预测。v1.7 起 MCP 增加两个写工具：
 `yzyx_add_record`（给投资账户记流水：投入/转出/转到，自带去重与
-读回验证）与 `yzyx_update_assets`（更新投资账户资产总额快照）——
-至此 MCP 共 19 个工具。
+读回验证）与 `yzyx_update_assets`（更新投资账户资产总额快照）。
+
+v1.8 起再增九个工具：`yzyx_monthly_report` 月度财务简报（归因 /
+趋势 / 绩效 / 预算 / 巡检聚合，含恒等式校验）、`yzyx_cashflow_write`
+现金流预算项读写、`yzyx_goals_write` 心理账户新建/编辑、
+`yzyx_abook_config` 投资账户设置与归档/取消归档、
+`yzyx_cashflow_forecast` 未来现金流推演（纯本地计算）、
+`yzyx_audit` 全量对账、`yzyx_watch` 异常巡检（只读模式，不写
+状态）、`yzyx_attribution` 资产归因、`yzyx_trend` 月度净值趋势——
+至此 MCP 共 28 个工具。删除类操作仍只在脚本层（现金流预算项与
+心理账户的 delete 子命令，均须 --yes 且不进 MCP）。
 
 **修改 / 删除：分级确认**（2026-12-02 政策修订）。盘点格子的写入通道
 在代码层只白名单放行 `create_cell_record` 一个事件，含 delete/remove
@@ -149,8 +158,10 @@ join 后异步 diff 推来的。脚本一览：
 | `abook_trend.py` | 月度净值趋势：月末总余额、净流入、快照调整、累计净流入，可选按月收入估算的储蓄率（支持 `--from-backup`） |
 | `abook_watch.py` | 异常巡检：关联格不一致/缴存分段差额/久未更新三类信号，基线机制只报新信号（供定时任务调用） |
 | `abook_config.py` | 投资账户设置查看/修改：名称、备注、四笔钱、币种、期限、预期年化、所属分组、视角（全字段回填后直接提交 update_account，写后读回核对）；另含 archive/unarchive 子命令（归档/取消归档，`--yes` 确认、写后读回归档态核对） |
-| `cashflow_write.py` | 年度现金流预算项写入：list/show 预算项、set 改金额/名称/频率、create 按品种新建预算项（pick_variety → create_cell；写后静态读回核对） |
-| `goals_write.py` | 心理账户新建/编辑：create（模板或自定义）、edit（全字段回填，备忘解析不全自动中止防清空）、list/show |
+| `cashflow_write.py` | 年度现金流预算项写入：list/show 预算项、set 改金额/名称/频率、create 按品种新建预算项（pick_variety → create_cell；写后静态读回核对）；delete 删预算项（仅脚本层、须 --yes、不进 MCP） |
+| `goals_write.py` | 心理账户新建/编辑：create（模板或自定义）、edit（全字段回填，备忘解析不全自动中止防清空）、list/show；delete 删心理账户（仅脚本层、须 --yes、不进 MCP） |
+| `monthly_report.py` | 月度财务简报：聚合归因/趋势/绩效/预算/巡检拼一页 Markdown（默认上个月，含恒等式校验；支持 `--from-backup` 离线、巡检段只读状态不写基线） |
+| `cashflow_forecast.py` | 未来现金流推演：起始现金+月工资-月日常，叠加一次性事件与定期月支出逐月推演，标最低点与负余额月份（纯本地计算，不连站点） |
 | `insurance_write.py` | 保单新增：create（全字段回填 + validate_form 校验；`--validate-only` 只校验不提交，`--yes` 真提交后读回核对） |
 | `abook_notes.py` | 对账差额标注管理：把已知差额（结息/未记账入账等）按账户+日期+金额标注，audit/watch 对已标注差额单列展示、不再计硬信号/新信号（标注存本地 `data/audit_notes.json`，不入库） |
 

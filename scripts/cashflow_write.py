@@ -15,7 +15,11 @@ phx-click="pick_cell" phx-value-cellid 的按钮给出 cellid 与现值；
 
 set 可改：--amount / --name / --periodic / --type / --category-name
 （select 类字段的合法值以 show 读到的当前值为准，改前会全字段回填）。
-写后静态读回该项文本核对。不提供删除（delete_cell 不接入）。
+写后静态读回该项文本核对。删除（delete 子命令）仅脚本层提供、
+不进 MCP（与全局政策一致：MCP 无删除工具），须 --yes 确认，
+用于清理测试项等场景；写后读回核对该项已消失。
+各子命令可加 --json 输出 JSON（MCP 桥用；--json 模式不套用任何
+本地默认配置，全部参数须显式给出）。
 """
 import argparse
 import asyncio
@@ -208,16 +212,46 @@ async def create_item(client, category, year, variety, overrides):
         await ws.close()
 
 
+async def delete_item(client, category, year, cellid):
+    """pick_cell 打开弹窗 → delete_cell 点击（phx-target 以弹窗 diff
+    里 delete 按钮的 phx-target 为准，解析不到时用表单 cid）。"""
+    ws, topic, send, wait_reply = await _session(client, category, year)
+    try:
+        await _collect(ws, topic, 1.5)
+        r = await send("event", {"type": "click", "event": "pick_cell",
+                                 "value": {"cellid": str(cellid)}})
+        rep = await wait_reply(r)
+        extra = await _collect(ws, topic, 2.5)
+        s = json.dumps([rep] + extra, ensure_ascii=False)
+        m = re.search(r'phx-click=\\"delete_cell\\" phx-target=\\"(\d+)\\"', s)
+        _values, form_cid = parse_form([rep] + extra)
+        cid = int(m.group(1)) if m else form_cid
+        payload = {"type": "click", "event": "delete_cell",
+                   "value": {"cellid": str(cellid)}}
+        if cid:
+            payload["cid"] = cid
+        r = await send("event", payload)
+        rep = await wait_reply(r)
+        if rep[4].get("status") != "ok":
+            raise RuntimeError(f"delete_cell 未通过：{rep[4].get('response')}")
+        await _collect(ws, topic, 2.0)
+    finally:
+        await ws.close()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "show", "set", "create"):
+    for name in ("list", "show", "set", "create", "delete"):
         p = sub.add_parser(name)
+        p.add_argument("--json", action="store_true")
         p.add_argument("--category", default="expense",
                        choices=["income", "expense"])
         p.add_argument("--year", type=int, default=2026)
-        if name in ("show", "set"):
+        if name in ("show", "set", "delete"):
             p.add_argument("--cellid", required=True)
+        if name == "delete":
+            p.add_argument("--yes", action="store_true")
         if name == "create":
             p.add_argument("--variety", required=True,
                            help="品种名（页面上的分类，如 交通通勤）")
@@ -236,11 +270,35 @@ def main() -> int:
             p.add_argument("--yes", action="store_true")
     args = ap.parse_args()
 
+    def emit(obj, text):
+        if args.json:
+            print(json.dumps(obj, ensure_ascii=False))
+        else:
+            print(text)
+
     client = Client()
     try:
+        if args.cmd == "delete":
+            if not args.yes:
+                print("ERROR: delete 是写操作，需要 --yes 确认")
+                return 2
+            asyncio.run(delete_item(client, args.category, args.year,
+                                    args.cellid))
+            after = list_cells(client, args.category, args.year)
+            if any(c["cellid"] == str(args.cellid) for c in after):
+                print("删除已提交但读回该项仍在")
+                return 1
+            emit({"ok": True, "deleted": args.cellid,
+                  "verified_by_readback": True},
+                 f"VERIFIED deleted: {args.cellid}")
+            return 0
         if args.cmd == "list":
-            for c in list_cells(client, args.category, args.year):
-                print(f"  {c['cellid']}: {c['text']}")
+            cells = list_cells(client, args.category, args.year)
+            if args.json:
+                print(json.dumps({"cells": cells}, ensure_ascii=False))
+            else:
+                for c in cells:
+                    print(f"  {c['cellid']}: {c['text']}")
             return 0
         if args.cmd == "create":
             if not args.yes:
@@ -261,7 +319,8 @@ def main() -> int:
             if not hit:
                 print("创建已提交但读回未找到该项")
                 return 1
-            print(f"VERIFIED created: {hit[0]['cellid']}: {hit[0]['text']}")
+            emit({"ok": True, "created": hit[0]},
+                 f"VERIFIED created: {hit[0]['cellid']}: {hit[0]['text']}")
             return 0
         values, cid = asyncio.run(
             read_form(client, args.category, args.year, args.cellid))
@@ -269,9 +328,13 @@ def main() -> int:
             print("未能解析出预算项表单（页面结构可能有变化）")
             return 1
         if args.cmd == "show":
-            print(f"component cid: {cid}")
-            for k in sorted(values):
-                print(f"  {k}: {values[k]}")
+            if args.json:
+                print(json.dumps({"cid": cid, "values": values},
+                                 ensure_ascii=False))
+            else:
+                print(f"component cid: {cid}")
+                for k in sorted(values):
+                    print(f"  {k}: {values[k]}")
             return 0
         if not args.yes:
             print("ERROR: set 是写操作，需要 --yes 确认")
@@ -291,7 +354,9 @@ def main() -> int:
                                 args.cellid, form, cid))
         after = {c["cellid"]: c["text"]
                  for c in list_cells(client, args.category, args.year)}
-        print(f"VERIFIED {args.cellid}: {after.get(args.cellid)}")
+        emit({"ok": True, "cellid": args.cellid,
+              "verified_text": after.get(args.cellid)},
+             f"VERIFIED {args.cellid}: {after.get(args.cellid)}")
         return 0
     finally:
         client.close()

@@ -94,12 +94,9 @@ async def collect_histories(account_ids):
     return await asyncio.gather(*(full_history(Client, aid, sem) for aid in account_ids))
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--days', type=int, default=45)
-    args = ap.parse_args()
+def run_audit(days=45):
+    """执行对账，返回 (report dict, exit_code)。纯计算+抓取，无打印。"""
     today = date.today()
-
     client = Client()
     try:
         inventory = fetch_inventory(client)
@@ -132,7 +129,7 @@ def main():
         results[aid] = (len(recs), *replay(recs))
 
     hard = 0
-    print('== 关联格交叉核对（记账重放 vs 资产盘点） ==')
+    link_rows = []
     for aid, cid in links.items():
         cell = cell_amount.get(cid)
         if cell is None or aid not in results:
@@ -142,76 +139,132 @@ def main():
         diff = round(final - cell_amt, 2) if cell_amt is not None else None
         ok = diff is not None and abs(diff) <= EPS
         hard += 0 if ok else 1
-        print(f"  [{names.get(aid) or aid}] 记账 {final} vs 盘点 {cell['amount']} · "
-              f"{'一致' if ok else f'差 {diff}'}")
+        link_rows.append({'account': aid, 'name': names.get(aid) or aid,
+                          'replay': final, 'cell_amount': cell['amount'],
+                          'diff': diff, 'ok': ok})
 
-    print('== 缴存类账户分段校验（差额 = 疑似漏记） ==')
     notes = audit_notes.load_notes()
     noted = 0
+    contrib_rows = []
     contrib = [aid for aid in account_ids if kinds.get(aid) == 'contribution']
-    if not contrib:
-        print('  （账户映射里没有缴存类账户）')
     for aid in contrib:
         if aid not in results:
-            print(f'  [{names.get(aid) or aid}] 读取失败')
+            contrib_rows.append({'account': aid, 'name': names.get(aid) or aid,
+                                 'error': '读取失败'})
             hard += 1
             continue
         _, final, diffs, _ = results[aid]
-        fresh = []
+        dlist = []
         for d, df in diffs:
             note = audit_notes.find_note(notes, aid, d, df)
             if note:
                 noted += 1
-                print(f"  [{names.get(aid) or aid}] {d} 快照差额 {df} · 已标注"
-                      f"（{note.get('status')}：{note.get('reason')}）")
+                dlist.append({'date': d, 'diff': df, 'noted': True,
+                              'status': note.get('status'),
+                              'reason': note.get('reason')})
             else:
-                fresh.append((d, df))
-        if fresh:
-            hard += len(fresh)
-            for d, df in fresh:
-                print(f'  [{names.get(aid) or aid}] {d} 快照差额 {df}')
-        elif not diffs:
-            print(f'  [{names.get(aid) or aid}] 全部分段一致 · 余额 {final}')
+                hard += 1
+                dlist.append({'date': d, 'diff': df, 'noted': False})
+        contrib_rows.append({'account': aid, 'name': names.get(aid) or aid,
+                             'balance': final, 'diffs': dlist})
 
-    print('== 全部账户重放一览 ==')
+    account_rows = []
     for aid in account_ids:
         label = names.get(aid) or aid
         if aid not in results:
-            print(f'  [{label}] 读取失败: {histories.get(aid)}')
+            account_rows.append({'account': aid, 'name': label, 'error': '读取失败'})
             continue
         n, final, diffs, unknowns = results[aid]
-        adj = round(sum(df for _, df in diffs), 2)
-        extra = f' · 快照调整净额 {adj}' if diffs else ''
-        if unknowns:
-            extra += f' · 未识别行 {len(unknowns)} 例: {unknowns[0]}'
-        print(f'  [{label}] {n} 条 · 重放余额 {final}{extra}')
+        account_rows.append({'account': aid, 'name': label, 'records': n,
+                             'balance': final,
+                             'adjust_net': round(sum(df for _, df in diffs), 2),
+                             'unknowns': len(unknowns)})
 
-    print(f'== 久未更新（>{args.days} 天） ==')
     stale = []
     for a in inventory['accounts']:
         if a.get('date'):
             d = date.fromisoformat(a['date'])
-            if (today - d).days > args.days:
-                stale.append(((today - d).days, f"盘点 {a['name']}", a['amount'], a['date']))
+            if (today - d).days > days:
+                stale.append({'days': (today - d).days,
+                              'label': f"盘点 {a['name']}",
+                              'amount': a['amount'], 'last': a['date']})
     for aid in account_ids:
         recs = histories.get(aid)
         if isinstance(recs, list) and recs:
             last = max(r[0] for r in recs if r)
             d = date.fromisoformat(last)
-            if (today - d).days > args.days:
-                stale.append(((today - d).days, f"记账 {names.get(aid) or aid}",
-                               str(results.get(aid, ('', ''))[1]), last))
-    for days, label, amt, last in sorted(stale, reverse=True):
-        print(f'  {label} · {amt} · 最后更新 {last}（{days} 天前）')
-    if not stale:
-        print('  无')
+            if (today - d).days > days:
+                stale.append({'days': (today - d).days,
+                              'label': f"记账 {names.get(aid) or aid}",
+                              'amount': str(results.get(aid, ('', ''))[1]),
+                              'last': last})
+    stale.sort(key=lambda s: -s['days'])
 
-    if read_errors:
-        print(f'结论: {read_errors} 个账户读取失败')
-        return 2
-    print(f"结论: {'发现 ' + str(hard) + ' 处硬不一致' if hard else '硬信号全部通过'}"
-          f"{f'（另有 {noted} 处差额已标注，不计硬信号）' if noted else ''}")
-    return 1 if hard else 0
+    report = {'links': link_rows, 'contrib': contrib_rows,
+              'accounts': account_rows, 'stale': stale,
+              'hard': hard, 'noted': noted, 'read_errors': read_errors,
+              'contrib_mapped': bool(contrib)}
+    code = 2 if read_errors else (1 if hard else 0)
+    return report, code
+
+
+def print_report(rep):
+    print('== 关联格交叉核对（记账重放 vs 资产盘点） ==')
+    for r in rep['links']:
+        verdict = '一致' if r['ok'] else f"差 {r['diff']}"
+        print(f"  [{r['name']}] 记账 {r['replay']} vs 盘点 {r['cell_amount']} · {verdict}")
+    print('== 缴存类账户分段校验（差额 = 疑似漏记） ==')
+    if not rep['contrib_mapped']:
+        print('  （账户映射里没有缴存类账户）')
+    for r in rep['contrib']:
+        if 'error' in r:
+            print(f"  [{r['name']}] 读取失败")
+            continue
+        fresh = [d for d in r['diffs'] if not d['noted']]
+        for d in r['diffs']:
+            if d['noted']:
+                print(f"  [{r['name']}] {d['date']} 快照差额 {d['diff']} · 已标注"
+                      f"（{d['status']}：{d['reason']}）")
+            else:
+                print(f"  [{r['name']}] {d['date']} 快照差额 {d['diff']}")
+        if not r['diffs']:
+            print(f"  [{r['name']}] 全部分段一致 · 余额 {r['balance']}")
+        elif not fresh and r['diffs']:
+            pass
+    print('== 全部账户重放一览 ==')
+    for r in rep['accounts']:
+        if 'error' in r:
+            print(f"  [{r['name']}] 读取失败")
+            continue
+        extra = f" · 快照调整净额 {r['adjust_net']}" if r['adjust_net'] else ''
+        if r['unknowns']:
+            extra += f" · 未识别行 {r['unknowns']}"
+        print(f"  [{r['name']}] {r['records']} 条 · 重放余额 {r['balance']}{extra}")
+    print('== 久未更新 ==')
+    for s in rep['stale']:
+        print(f"  {s['label']} · {s['amount']} · 最后更新 {s['last']}（{s['days']} 天前）")
+    if not rep['stale']:
+        print('  无')
+    if rep['read_errors']:
+        print(f"结论: {rep['read_errors']} 个账户读取失败")
+    else:
+        head = ('发现 ' + str(rep['hard']) + ' 处硬不一致') if rep['hard'] else '硬信号全部通过'
+        tail = f"（另有 {rep['noted']} 处差额已标注，不计硬信号）" if rep['noted'] else ''
+        print(f"结论: {head}{tail}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--days', type=int, default=45)
+    ap.add_argument('--json', action='store_true',
+                    help='JSON 输出（MCP 桥用；此模式下出报告即退出 0，硬不一致看 hard 字段，读取失败仍退出 2）')
+    args = ap.parse_args()
+    rep, code = run_audit(args.days)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=1))
+        return 2 if rep['read_errors'] else 0
+    print_report(rep)
+    return code
 
 
 if __name__ == '__main__':

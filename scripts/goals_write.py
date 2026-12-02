@@ -213,6 +213,31 @@ async def edit_goal(client, mid, overrides):
         await ws.close()
 
 
+async def delete_goal(client, mid):
+    """删除心理账户：pick_config 打开设置弹窗 → delete_account 点击
+    （phx-target 为表单自己的 cid）。仅脚本层提供、不进 MCP
+    （与全局政策一致：MCP 无删除工具），须 --yes 确认。"""
+    ws, topic, send, wait_reply = await _session(client, f"/goals?mid={mid}")
+    try:
+        await _collect(ws, topic, 1.5)
+        r = await send("event", {"type": "click", "event": "pick_config",
+                                 "value": {}, "cid": 2})
+        rep = await wait_reply(r)
+        extra = await _collect(ws, topic, 2.5)
+        form = parse_form([rep] + extra)
+        cid = form.get("__cid__")
+        payload = {"type": "click", "event": "delete_account", "value": {}}
+        if cid:
+            payload["cid"] = int(cid)
+        r = await send("event", payload)
+        rep = await wait_reply(r)
+        if rep[4].get("status") != "ok":
+            raise RuntimeError(f"delete_account 未通过：{rep[4].get('response')}")
+        await _collect(ws, topic, 2.0)
+    finally:
+        await ws.close()
+
+
 def list_goals(client):
     soup = BeautifulSoup(client.get_html("/goals"), "html.parser")
     return parse_goals(soup), soup
@@ -221,10 +246,13 @@ def list_goals(client):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list")
+    p = sub.add_parser("list")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("show")
+    p.add_argument("--json", action="store_true")
     p.add_argument("--mid", required=True)
     p = sub.add_parser("create")
+    p.add_argument("--json", action="store_true")
     p.add_argument("--name", required=True)
     p.add_argument("--target-amount")
     p.add_argument("--target-date")
@@ -233,12 +261,17 @@ def main() -> int:
     p.add_argument("--template", help="模板名（缺省用 --name 同名自定义）")
     p.add_argument("--yes", action="store_true")
     p = sub.add_parser("edit")
+    p.add_argument("--json", action="store_true")
     p.add_argument("--mid", required=True)
     p.add_argument("--name")
     p.add_argument("--target-amount")
     p.add_argument("--target-date")
     p.add_argument("--goal")
     p.add_argument("--memo")
+    p.add_argument("--yes", action="store_true")
+    p = sub.add_parser("delete")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--mid", required=True)
     p.add_argument("--yes", action="store_true")
     args = ap.parse_args()
 
@@ -249,17 +282,43 @@ def main() -> int:
             links = sorted(set(re.findall(
                 r'href="/goals\?mid=(\d+)"',
                 str(soup))))
-            for g in goals:
-                print(f"  {g}")
-            print(f"  mids: {links}")
+            if args.json:
+                print(json.dumps({"goals": goals, "mids": links},
+                                 ensure_ascii=False, default=str))
+            else:
+                for g in goals:
+                    print(f"  {g}")
+                print(f"  mids: {links}")
             return 0
         if args.cmd == "show":
             form, _ = asyncio.run(read_edit_form(client, args.mid))
             if not form:
                 print("未能解析出编辑表单")
                 return 1
-            for k in sorted(form):
-                print(f"  {k}: {form[k]}")
+            if args.json:
+                print(json.dumps({"mid": args.mid, "form": form},
+                                 ensure_ascii=False))
+            else:
+                for k in sorted(form):
+                    print(f"  {k}: {form[k]}")
+            return 0
+        if args.cmd == "delete":
+            if not args.yes:
+                print("ERROR: 写操作需要 --yes 确认")
+                return 2
+            asyncio.run(delete_goal(client, args.mid))
+            goals, soup = list_goals(client)
+            links = sorted(set(re.findall(
+                r'href="/goals\?mid=(\d+)"', str(soup))))
+            if str(args.mid) in links:
+                print("删除已提交但读回该心理账户仍在")
+                return 1
+            if args.json:
+                print(json.dumps({"ok": True, "deleted": args.mid,
+                                  "verified_by_readback": True},
+                                 ensure_ascii=False))
+            else:
+                print(f"VERIFIED deleted mid={args.mid}")
             return 0
         if not args.yes:
             print("ERROR: 写操作需要 --yes 确认")
@@ -284,12 +343,20 @@ def main() -> int:
             if not hit:
                 print("创建已提交但读回未找到该心理账户")
                 return 1
-            print(f"VERIFIED created: {hit[0]}")
+            if args.json:
+                print(json.dumps({"ok": True, "created": hit[0]},
+                                 ensure_ascii=False, default=str))
+            else:
+                print(f"VERIFIED created: {hit[0]}")
             return 0
         asyncio.run(edit_goal(client, args.mid, overrides))
         form, _ = asyncio.run(read_edit_form(client, args.mid))
-        print(f"VERIFIED edited mid={args.mid}: "
-              f"{json.dumps(form, ensure_ascii=False)}")
+        if args.json:
+            print(json.dumps({"ok": True, "mid": args.mid, "form": form},
+                             ensure_ascii=False))
+        else:
+            print(f"VERIFIED edited mid={args.mid}: "
+                  f"{json.dumps(form, ensure_ascii=False)}")
         return 0
     finally:
         client.close()

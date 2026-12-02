@@ -228,6 +228,8 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     for cmd in ('show', 'set', 'archive', 'unarchive'):
         p = sub.add_parser(cmd)
+        p.add_argument('--json', action='store_true',
+                       help='JSON 输出（MCP 桥用；不套用本地默认配置）')
         p.add_argument('--id')
         p.add_argument('--name')
         if cmd in ('archive', 'unarchive'):
@@ -266,18 +268,33 @@ def main():
             want = args.cmd == 'archive'
             before = asyncio.run(read_archive_state(client, aid))
             if before == want:
-                print(f'账户已是{"归档" if want else "未归档"}态，无需操作')
+                if args.json:
+                    print(json.dumps({'ok': True, 'account': aid,
+                                      'archived': before, 'changed': False},
+                                     ensure_ascii=False))
+                else:
+                    print(f'账户已是{"归档" if want else "未归档"}态，无需操作')
                 return 0
             asyncio.run(set_archive(client, aid, want))
-            print(f'VERIFIED 归档态: {before} -> {want}')
+            if args.json:
+                print(json.dumps({'ok': True, 'account': aid,
+                                  'archived': want, 'changed': True,
+                                  'verified_by_readback': True},
+                                 ensure_ascii=False))
+            else:
+                print(f'VERIFIED 归档态: {before} -> {want}')
             return 0
         values = asyncio.run(read_settings(client, aid))
         if args.cmd == 'show':
             if not values:
                 print('未能解析出设置表单（页面结构可能有变化）')
                 return 1
-            for f in FIELDS:
-                print(f'  {f}: {values.get(f)}')
+            if args.json:
+                print(json.dumps({'account': aid, 'settings': values},
+                                 ensure_ascii=False))
+            else:
+                for f in FIELDS:
+                    print(f'  {f}: {values.get(f)}')
             return 0
 
         overrides = {}
@@ -317,9 +334,16 @@ def main():
         if bad:
             print(f'ERROR: 读回核对不一致字段 {bad}：{ {f: after.get(f) for f in bad} }')
             return 1
-        for f, v in overrides.items():
-            print(f'  {f}: {values.get(f)} -> {v}')
-        print('读回验证: 全部字段一致')
+        if args.json:
+            print(json.dumps({'ok': True, 'account': aid,
+                              'changed': {f: [values.get(f), v]
+                                          for f, v in overrides.items()},
+                              'verified_by_readback': True},
+                             ensure_ascii=False))
+        else:
+            for f, v in overrides.items():
+                print(f'  {f}: {values.get(f)} -> {v}')
+            print('读回验证: 全部字段一致')
         return 0
     finally:
         client.close()

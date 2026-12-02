@@ -9,6 +9,15 @@
   yzyx_update_cell(...)      【写】给盘点账户新增一条金额记录（禁删除）
   yzyx_add_record(...)       【写】给投资账户记一笔流水（投入/转出/转到）
   yzyx_update_assets(...)    【写】更新投资账户资产总额快照
+  yzyx_cashflow_write(...)   【写】现金流预算项 list/show/set/create
+  yzyx_goals_write(...)      【写】心理账户 list/show/create/edit
+  yzyx_abook_config(...)     【写】投资账户设置 show/set 与归档/取消归档
+  yzyx_monthly_report(month?) 月度财务简报（归因/趋势/绩效/预算/巡检聚合）
+  yzyx_cashflow_forecast(...) 未来现金流推演（纯本地计算）
+  yzyx_audit(days?)          全量对账（只读）
+  yzyx_watch(stale_days?)    异常巡检（只读模式，不写状态）
+  yzyx_attribution(f, t)     资产归因（只读）
+  yzyx_trend(months?)        月度净值趋势（只读）
 
   以下工具经 script_bridge 以子进程调 scripts/ 的 --json 模式（只读）：
   yzyx_account(id|name)      单个投资账户明细（重放余额/投入/转出/最近记录）
@@ -19,6 +28,7 @@
   yzyx_four_money()          四笔钱配置
   yzyx_goals()               心理账户（目标/进度）
   yzyx_insurances()          保单管理（份数/年保费/清单）
+  yzyx_monthly_report(month?) 月度财务简报（归因/趋势/绩效/预算/巡检聚合）
   yzyx_search(...)           全局记录搜索（基于最近备份）
   yzyx_performance(id?)      逐账户绩效（XIRR/TWR/累计收益，基于最近备份）
   yzyx_goals_forecast()      心理账户达成预测（所需月供/预计达成日）
@@ -152,6 +162,156 @@ def yzyx_update_assets(account: str = "", name: str = "", total: str = "",
 
 
 @mcp.tool()
+def yzyx_cashflow_write(action: str, category: str = "expense", year: int = 2026,
+                        cellid: str = "", variety: str = "", name: str = "",
+                        amount: str = "", periodic: str = "",
+                        category_name: str = "") -> str:
+    """【写操作】现金流预算项读写（经 cashflow_write.py 子进程）。
+    action=list 列预算项 / show 看单项表单（需 cellid）/ set 改单项
+    （需 cellid，可改 amount/name/periodic/category_name，全字段回填后
+    提交并读回核对）/ create 新建（需 variety 品种名 + name + amount）。
+    category=income|expense；year=预算年份。不提供删除。"""
+    from .script_bridge import run_script_json
+    args = [action, "--json", "--category", category, "--year", str(year)]
+    if action in ("show", "set"):
+        if not cellid:
+            return json.dumps({"error": "bad_args", "message": "show/set 需要 cellid"},
+                              ensure_ascii=False)
+        args += ["--cellid", cellid]
+    if action == "create":
+        if not (variety and name and amount):
+            return json.dumps({"error": "bad_args",
+                               "message": "create 需要 variety、name、amount"},
+                              ensure_ascii=False)
+        args += ["--variety", variety, "--name-to", name, "--amount", amount, "--yes"]
+        if periodic:
+            args += ["--periodic", periodic]
+        if category_name:
+            args += ["--category-name", category_name]
+    if action == "set":
+        args += ["--yes"]
+        if amount:
+            args += ["--amount", amount]
+        if name:
+            args += ["--name-to", name]
+        if periodic:
+            args += ["--periodic", periodic]
+        if category_name:
+            args += ["--category-name", category_name]
+    if action not in ("list", "show", "set", "create"):
+        return json.dumps({"error": "bad_args", "message": f"未知 action {action}"},
+                          ensure_ascii=False)
+    return run_script_json("cashflow_write.py", args, timeout=600)
+
+
+@mcp.tool()
+def yzyx_goals_write(action: str, mid: str = "", name: str = "",
+                     target_amount: str = "", target_date: str = "",
+                     goal: str = "", memo: str = "", template: str = "") -> str:
+    """【写操作】心理账户读写（经 goals_write.py 子进程）。
+    action=list 列心理账户与 mid / show 看编辑表单（需 mid）/
+    create 新建（需 name，可带 target_amount/target_date/goal/memo）/
+    edit 编辑（需 mid，只覆盖给出的字段；备忘解析不全时脚本会中止
+    以防清空）。写后读回核对。不提供删除。"""
+    from .script_bridge import run_script_json
+    args = [action, "--json"]
+    if action in ("show", "edit"):
+        if not mid:
+            return json.dumps({"error": "bad_args", "message": "show/edit 需要 mid"},
+                              ensure_ascii=False)
+        args += ["--mid", mid]
+    if action == "create":
+        if not name:
+            return json.dumps({"error": "bad_args", "message": "create 需要 name"},
+                              ensure_ascii=False)
+        args += ["--name", name, "--yes"]
+        if template:
+            args += ["--template", template]
+    if action == "edit":
+        args += ["--yes"]
+        if name:
+            args += ["--name", name]
+    if action in ("create", "edit"):
+        if target_amount:
+            args += ["--target-amount", target_amount]
+        if target_date:
+            args += ["--target-date", target_date]
+        if goal:
+            args += ["--goal", goal]
+        if memo:
+            args += ["--memo", memo]
+    if action not in ("list", "show", "create", "edit"):
+        return json.dumps({"error": "bad_args", "message": f"未知 action {action}"},
+                          ensure_ascii=False)
+    return run_script_json("goals_write.py", args, timeout=600)
+
+
+@mcp.tool()
+def yzyx_abook_config(action: str, account_id: str = "", name: str = "",
+                      loc: str = "", name_to: str = "", memo: str = "",
+                      four_money: str = "", currency: str = "", term: str = "",
+                      returns: str = "", perspective: str = "",
+                      view_ids: str = "") -> str:
+    """【写操作】投资账户设置与归档（经 abook_config.py 子进程）。
+    action=show 看设置 / set 改设置（全字段回填，只覆盖给出字段，
+    解析不全自动中止）/ archive 归档 / unarchive 取消归档。
+    定位：account_id 优先；show/archive/unarchive 可用 name（本地
+    账户映射名/渠道名）；set 改名定位用 loc=现名、name_to=新名。
+    set 可改字段：name_to/memo/four_money/currency/term/returns/
+    perspective/view_ids（逗号分隔）。写后读回逐字段核对。"""
+    from .script_bridge import run_script_json
+    args = [action, "--json"]
+    if account_id:
+        args += ["--id", account_id]
+    elif action in ("show", "archive", "unarchive") and name:
+        args += ["--name", name]
+    elif action == "set" and loc:
+        args += ["--loc", loc]
+    else:
+        return json.dumps({"error": "bad_args",
+                           "message": "需要 account_id，或 show/archive/unarchive 用 name、set 用 loc"},
+                          ensure_ascii=False)
+    if action in ("archive", "unarchive"):
+        args += ["--yes"]
+    if action == "set":
+        args += ["--yes"]
+        pairs = [("--name-to", name_to), ("--memo", memo),
+                 ("--four-money", four_money), ("--currency", currency),
+                 ("--term", term), ("--returns", returns),
+                 ("--perspective", perspective), ("--view-ids", view_ids)]
+        if not any(v for _, v in pairs):
+            return json.dumps({"error": "bad_args", "message": "set 至少给一个要改的字段"},
+                              ensure_ascii=False)
+        for flag, v in pairs:
+            if v:
+                args += [flag, v]
+    if action not in ("show", "set", "archive", "unarchive"):
+        return json.dumps({"error": "bad_args", "message": f"未知 action {action}"},
+                          ensure_ascii=False)
+    return run_script_json("abook_config.py", args, timeout=600)
+
+
+@mcp.tool()
+def yzyx_cashflow_forecast(start_cash: float, salary: float,
+                           monthly_expense: float, start_month: str = "",
+                           months: int = 12, events: str = "",
+                           recurring: str = "") -> str:
+    """【只读·纯本地计算】未来现金流推演：起始可用现金 + 月工资 - 月日常支出，逐月推演月末余额。events=一次性支出，格式「YYYY-MM=金额」逗号分隔可多笔；recurring=定期月支出（从起始月起每月计入，如车贷月供），格式同 events。返回逐月月初/收入/支出/月末、最低点月份与月末为负的月份。不连站点。"""
+    from .script_bridge import run_script_json
+    args = ["--json", "--start-cash", str(start_cash), "--salary", str(salary),
+            "--monthly-expense", str(monthly_expense), "--months", str(months)]
+    if start_month:
+        args += ["--start-month", start_month]
+    for pair in events.split(","):
+        if pair.strip():
+            args += ["--event", pair.strip()]
+    for pair in recurring.split(","):
+        if pair.strip():
+            args += ["--recurring", pair.strip()]
+    return run_script_json("cashflow_forecast.py", args, timeout=60)
+
+
+@mcp.tool()
 def yzyx_account(account_id: str = "", name: str = "", recent: int = 10) -> str:
     """【只读】单个投资账户明细：重放余额、累计投入/转出、快照次数与最近记录。account_id 与 name 二选一（name 需在本地账户映射中）。数据经 websocket 全量读取，约需 10-60 秒。"""
     from .script_bridge import run_script_json
@@ -232,10 +392,52 @@ def yzyx_performance(account_id: str = "", benchmark: bool = False) -> str:
 
 
 @mcp.tool()
+def yzyx_monthly_report(month: str = "") -> str:
+    """【只读】月度财务简报：指定月份（YYYY-MM，空=上个月）的总资产变化与归因拆解（净流入/快照调整，含恒等式校验）、主要账户变动、近月趋势、绩效参考、预算执行与异常信号，返回 JSON（含 markdown 字段）。数据经 websocket 全量读取，约需 1-3 分钟。"""
+    from .script_bridge import run_script_json
+    args = ["--json"] + (["--month", month] if month else [])
+    return run_script_json("monthly_report.py", args, timeout=900)
+
+
+@mcp.tool()
 def yzyx_goals_forecast() -> str:
     """【只读】心理账户达成预测：目标金额（由进度反推的约数）、按目标日达标所需月供、按本月变动外推的预计达成日（本月变动含市场涨跌，单月噪声大，仅供参考）。"""
     from .script_bridge import run_script_json
     return run_script_json("goals_forecast.py", ["--json"], timeout=300)
+
+
+@mcp.tool()
+def yzyx_audit(days: int = 45) -> str:
+    """【只读】全量对账：关联盘点格重放余额交叉核对、缴存类账户分段差额（已标注的单列不计硬信号）、全部账户重放一览与久未更新清单。返回 JSON（hard=硬不一致处数）。全量读取约需 2-4 分钟。"""
+    from .script_bridge import run_script_json
+    return run_script_json("abook_audit.py", ["--json", "--days", str(days)],
+                           timeout=900)
+
+
+@mcp.tool()
+def yzyx_watch(stale_days: int = 60) -> str:
+    """【只读】异常巡检（只读模式，不写状态、不种基线）：现算 mismatch/diff/stale 三类信号，并与已有基线比对标出新信号；无基线时 new 为 null。基线信号也会如实返回。全量读取约需 2-4 分钟。"""
+    from .script_bridge import run_script_json
+    return run_script_json("abook_watch.py",
+                           ["--json", "--read-only", "--stale-days", str(stale_days)],
+                           timeout=900)
+
+
+@mcp.tool()
+def yzyx_attribution(date_from: str, date_to: str) -> str:
+    """【只读】资产归因：把 (date_from, date_to] 区间内每个投资账户的余额变化拆成净流入 + 快照调整 + 期初项，给出总计与分账户（恒等式 Δ=三者之和）。date 格式 YYYY-MM-DD。全量读取约需 2-4 分钟。"""
+    from .script_bridge import run_script_json
+    return run_script_json("abook_attribution.py",
+                           ["--json", "--from", date_from, "--to", date_to],
+                           timeout=900)
+
+
+@mcp.tool()
+def yzyx_trend(months: int = 12) -> str:
+    """【只读】月度净值趋势：近 months 个月的月末总余额、当月净流入、当月快照调整与累计净流入（投资记账口径，多币种未折算）。全量读取约需 2-4 分钟。"""
+    from .script_bridge import run_script_json
+    return run_script_json("abook_trend.py", ["--json", "--months", str(months)],
+                           timeout=900)
 
 
 @mcp.tool()
