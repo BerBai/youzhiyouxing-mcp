@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `scripts/abook_contrib_watch.py`：缴存类账户漏记检测——只盯本地
+  配置 contrib 数组里的账户，按月判断覆盖（当月有投入或金额快照
+  任一即算已记），缺一个月单独成信号；状态文件
+  `data/contrib_watch_state.json` 去重，同一漏记只首次报 NEW
+
 ## [1.6.0] - 2026-12-02
 
 ### 新增

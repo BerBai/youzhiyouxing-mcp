@@ -123,6 +123,7 @@ join 后异步 diff 推来的。脚本一览：
 | `abook_backup.py` | 全量备份：总览 + 盘点（含每格最近记录）+ 全部投资账户完整历史，导出为单个 JSON（只读） |
 | `abook_contrib.py` | 无渠道账户的月度缴存记账（按月去重、异额拒写）；可按本地配置批量记账，配合定时任务实现自动记账 |
 | `abook_edit_record.py find/show/edit/delete` | 按 rid 或日期定位已有记录、读其当前值、修改（`--confirm` 一次确认）或删除（`--confirm --confirm-again` 两次确认）；每次操作追加本地日志 `data/edit_log.jsonl` |
+| `abook_contrib_watch.py` | 缴存类账户漏记检测：按月判断覆盖（投入或快照任一即算已记），缺一月单独报；状态文件去重，只首次报 NEW（只读） |
 | `abook_audit.py` | 对账：重放全部投资账户历史，校验关联格余额与缴存分段差额，附久未更新清单（只读） |
 | `abook_account.py` | 单账户明细：记录范围、重放余额、累计投入/转出、月度净流量、最近记录（只读） |
 | `cell_config.py` | 盘点账户配置查看/修改：名称、分类、四笔钱归属、币种、家庭成员（改单字段、全量回填） |
