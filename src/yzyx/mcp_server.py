@@ -7,6 +7,8 @@
   yzyx_cell(cid)             盘点账户当前金额与最近记录
   yzyx_groups()              投资记账分组汇总
   yzyx_update_cell(...)      【写】给盘点账户新增一条金额记录（禁删除）
+  yzyx_add_record(...)       【写】给投资账户记一笔流水（投入/转出/转到）
+  yzyx_update_assets(...)    【写】更新投资账户资产总额快照
 
   以下工具经 script_bridge 以子进程调 scripts/ 的 --json 模式（只读）：
   yzyx_account(id|name)      单个投资账户明细（重放余额/投入/转出/最近记录）
@@ -98,6 +100,55 @@ def yzyx_update_cell(cid: str, amount: str, date: str = "", comment: str = "") -
         return json.dumps({"error": "auth", "message": str(e)}, ensure_ascii=False)
     except WriteError as e:
         return json.dumps({"error": "write", "message": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def yzyx_add_record(account: str, date: str, amount: str, comment: str,
+                    channel: str = "", type: str = "TRANSFER_IN",
+                    to_account: str = "", to_amount: str = "") -> str:
+    """【写操作】给投资记账账户记一笔流水（经 abook_record.py 子进程）。
+    account=账户 id；date=YYYY-MM-DD；amount=金额；comment=备注（与
+    date+comment+类型做去重，同笔重复提交会返回 skipped）；
+    channel=渠道名（多渠道账户必填，单金额账户留空）；
+    type=TRANSFER_IN 投入 / TRANSFER_OUT 转出 / TRANSFER_TO 转到
+    （TRANSFER_TO 需 to_account，可选 to_amount 到账金额）。
+    提交后脚本内读回验证，status=added 表示已核实落账。"""
+    from .script_bridge import run_script_json
+    args = ["add", "--json", "--account", account, "--date", date,
+            "--amount", amount, "--comment", comment, "--type", type]
+    if channel:
+        args += ["--channel", channel]
+    if to_account:
+        args += ["--to-account", to_account]
+    if to_amount:
+        args += ["--to-amount", to_amount]
+    return run_script_json("abook_record.py", args, timeout=600)
+
+
+@mcp.tool()
+def yzyx_update_assets(account: str = "", name: str = "", total: str = "",
+                       channels: str = "", date: str = "") -> str:
+    """【写操作】更新投资记账账户的资产总额快照（经 abook_update_assets.py
+    子进程）。account=账户 id 或 name=账户名/渠道别名（二选一）；
+    total=总额（单金额账户用）；channels=多渠道账户用，格式为
+    「渠道名=金额」逗号分隔（如 "示例渠道甲=10000.00,示例渠道乙=20000.00"），
+    必须给全该账户所有渠道；date=YYYY-MM-DD，空=今天。
+    写前有映射指纹核对，写后读回当日记录行返回。"""
+    from .script_bridge import run_script_json
+    args = ["--json"]
+    if account:
+        args += ["--account", account]
+    if name:
+        args += ["--name", name]
+    if total:
+        args += ["--total", total]
+    for pair in channels.split(","):
+        pair = pair.strip()
+        if pair:
+            args += ["--channel", pair]
+    if date:
+        args += ["--date", date]
+    return run_script_json("abook_update_assets.py", args, timeout=600)
 
 
 @mcp.tool()

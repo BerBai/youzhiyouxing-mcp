@@ -92,10 +92,11 @@ def build_fields(entry, total, channel_pairs):
 async def run_async(args):
     m = account_map.load_map()
     aid, entry = None, None
+    info = (lambda *a: print(*a, file=sys.stderr)) if args.json else print
     if args.name:
         aid, entry = account_map.resolve(m, args.name)
         if aid:
-            print(f'cache hit: {args.name} -> account {aid} ({entry.get("name")}, {entry.get("kind")})')
+            info(f'cache hit: {args.name} -> account {aid} ({entry.get("name")}, {entry.get("kind")})')
     if args.account:
         aid = args.account
         entry = m.get('accounts', {}).get(aid)
@@ -114,11 +115,16 @@ async def run_async(args):
         if aid:
             status, today = await session_update(client, aid, args.date, fields, entry)
             if status == 'STALE':
-                print('cache stale: 指纹不符，作废缓存并重扫')
+                info('cache stale: 指纹不符，作废缓存并重扫')
                 aid, entry = None, None
             elif status == 'OK':
-                print('submit ok: True')
-                print('rows on', args.date, ':', today)
+                if args.json:
+                    print(json.dumps({'ok': True, 'account': aid,
+                                      'date': args.date, 'rows': today},
+                                     ensure_ascii=False))
+                else:
+                    print('submit ok: True')
+                    print('rows on', args.date, ':', today)
                 return 0
             else:
                 print('ERROR: add_record reply not ok')
@@ -132,14 +138,19 @@ async def run_async(args):
                 print(f'ERROR: 全账户扫描未找到「{args.name}」')
                 return 1
             account_map.upsert(m, aid, entry)
-            print(f'rescan: {args.name} -> account {aid} ({entry.get("kind")})，缓存已更新')
+            info(f'rescan: {args.name} -> account {aid} ({entry.get("kind")})，缓存已更新')
             fields = build_fields(entry, args.total, args.channel)
             status, today = await session_update(client, aid, args.date, fields, entry=None)
             if status != 'OK':
                 print('ERROR: 重扫后写入失败', status)
                 return 1
-            print('submit ok: True')
-            print('rows on', args.date, ':', today)
+            if args.json:
+                print(json.dumps({'ok': True, 'account': aid,
+                                  'date': args.date, 'rows': today},
+                                 ensure_ascii=False))
+            else:
+                print('submit ok: True')
+                print('rows on', args.date, ':', today)
             return 0
     finally:
         client.close()
@@ -154,6 +165,8 @@ def main():
     ap.add_argument('--total', default=None)
     ap.add_argument('--channel', action='append', default=[], help='渠道名=金额，可多次')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--json', action='store_true',
+                    help='JSON 输出（MCP 桥用；过程信息转走 stderr）')
     args = ap.parse_args()
     return asyncio.run(run_async(args))
 

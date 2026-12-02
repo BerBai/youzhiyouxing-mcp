@@ -19,10 +19,16 @@ expected_annualized_returns / view_ids[] / perspective。
   abook_config.py show --id 123456
   abook_config.py set --name 示例账户 --name-to 新名字 --yes
   abook_config.py set --id 123456 --four-money LONGTERM --yes
+  abook_config.py archive --id 123456 --yes
+  abook_config.py unarchive --id 123456 --yes
 
 set 可改：--name-to / --memo / --four-money / --currency /
 --term / --returns / --perspective / --view-ids 72575,410527
-写后会新开会话读回设置逐字段核对。不提供删除/归档入口。
+写后会新开会话读回设置逐字段核对。不提供删除入口。
+
+归档/取消归档（2026-12-02 实测）：设置弹窗内另有 archive_account /
+unarchive_account 两个点击事件（cid=1），与 update_account 表单无关；
+归档态读账户页 join diff 里的「已归档」徽标判断。
 """
 import argparse
 import asyncio
@@ -166,6 +172,43 @@ async def submit_settings(client, aid, values):
         await ws.close()
 
 
+async def read_archive_state(client, aid):
+    """读账户归档态：账户页 join diff 里有「已归档」徽标即为已归档。"""
+    ws, ctopic, _send, _wait, child_reply = await _connect(client, aid)
+    msgs = [child_reply]
+    try:
+        await _drain(ws, ctopic, msgs, lambda m: len(_rows_from(m)) > 0)
+        return '已归档' in json.dumps(msgs, ensure_ascii=False)
+    finally:
+        await ws.close()
+
+
+async def set_archive(client, aid, archive: bool):
+    """归档 / 取消归档：设置弹窗内的 archive_account / unarchive_account
+    点击（cid=1，2026-12-02 实测）。写后新开会话读回归档态核对。"""
+    event = 'archive_account' if archive else 'unarchive_account'
+    ws, ctopic, send, wait_reply, child_reply = await _connect(client, aid)
+    try:
+        await _drain(ws, ctopic, [child_reply],
+                     lambda m: len(_rows_from(m)) > 0)
+        await send(ctopic, 'event', {'type': 'click',
+                                     'event': 'show_account_settings',
+                                     'value': {}})
+        await _collect(ws, [], secs=4.0)
+        r = await send(ctopic, 'event', {'type': 'click', 'event': event,
+                                         'value': {}, 'cid': 1})
+        rep = await wait_reply(ctopic, r)
+        if rep[4].get('status') != 'ok':
+            raise RuntimeError(f"{event} 未通过：{rep[4].get('response')}")
+        await _collect(ws, [], secs=3.0)
+    finally:
+        await ws.close()
+    state = await read_archive_state(client, aid)
+    if state != archive:
+        raise RuntimeError(f"归档态读回不一致：期望 {archive}，实际 {state}")
+    return state
+
+
 def resolve_name(name):
     p = _ROOT / 'data' / 'account_map.json'
     if not p.exists():
@@ -183,10 +226,12 @@ def resolve_name(name):
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
-    for cmd in ('show', 'set'):
+    for cmd in ('show', 'set', 'archive', 'unarchive'):
         p = sub.add_parser(cmd)
         p.add_argument('--id')
         p.add_argument('--name')
+        if cmd in ('archive', 'unarchive'):
+            p.add_argument('--yes', action='store_true')
         if cmd == 'set':
             p.add_argument('--loc', help='按现名定位账户（与 --id 二选一）')
             p.add_argument('--name-to', dest='name')
@@ -202,7 +247,7 @@ def main():
 
     # show 用 --name 定位；set 的 --name 被新名占用，定位用 --id 或 --loc。
     aid = args.id
-    if args.cmd == 'show' and not aid and args.name:
+    if args.cmd in ('show', 'archive', 'unarchive') and not aid and args.name:
         aid = resolve_name(args.name)
     if args.cmd == 'set':
         loc = getattr(args, 'loc', None)
@@ -214,6 +259,18 @@ def main():
 
     client = Client()
     try:
+        if args.cmd in ('archive', 'unarchive'):
+            if not args.yes:
+                print('ERROR: 归档/取消归档是写操作，需要 --yes 确认')
+                return 2
+            want = args.cmd == 'archive'
+            before = asyncio.run(read_archive_state(client, aid))
+            if before == want:
+                print(f'账户已是{"归档" if want else "未归档"}态，无需操作')
+                return 0
+            asyncio.run(set_archive(client, aid, want))
+            print(f'VERIFIED 归档态: {before} -> {want}')
+            return 0
         values = asyncio.run(read_settings(client, aid))
         if args.cmd == 'show':
             if not values:

@@ -251,16 +251,18 @@ def main():
                     choices=['TRANSFER_IN', 'TRANSFER_OUT', 'TRANSFER_TO'])
     ap.add_argument('--to-account', default=None, help='TRANSFER_TO 的目标账户 id')
     ap.add_argument('--to-amount', default=None, help='TRANSFER_TO 的到账金额（缺省=转出金额）')
+    ap.add_argument('--json', action='store_true',
+                    help='JSON 输出（MCP 桥用；此模式下不套用 local_config 的默认账户/渠道）')
     args = ap.parse_args()
 
     cfg_path = Path(__file__).resolve().parent.parent / 'data' / 'local_config.json'
     cfg = json.loads(cfg_path.read_text(encoding='utf-8')) if cfg_path.exists() else {}
     if args.account is None:
-        args.account = cfg.get('default_account')
+        args.account = None if args.json else cfg.get('default_account')
         if not args.account:
             print('ERROR: 未指定 --account 且 data/local_config.json 无 default_account')
             return 2
-    if args.channel is None:
+    if args.channel is None and not args.json:
         args.channel = cfg.get('default_channel')
         if not args.channel:
             print('ERROR: 未指定 --channel 且 data/local_config.json 无 default_channel')
@@ -277,7 +279,11 @@ def main():
             rows = asyncio.run(fetch_recent_rows(
                 client, args.account, want=(args.date, args.comment, label)))
             amt = _has(rows, args.date, args.comment, label)
-            print('EXISTS amount=' + amt if amt else 'ABSENT')
+            if args.json:
+                print(json.dumps({'exists': amt is not None,
+                                  'amount': amt}, ensure_ascii=False))
+            else:
+                print('EXISTS amount=' + amt if amt else 'ABSENT')
         else:
             if args.amount is None:
                 print('ERROR: --amount required for add')
@@ -286,14 +292,31 @@ def main():
                 client, args.account, args.date, args.amount, args.comment,
                 args.channel, args.rtype, args.to_account, args.to_amount))
             if result == 'SKIPPED':
-                print('SKIPPED already exists')
+                if args.json:
+                    print(json.dumps({'ok': True, 'status': 'skipped'},
+                                     ensure_ascii=False))
+                else:
+                    print('SKIPPED already exists')
             elif result.startswith('VERIFIED'):
-                print('ADDED verified amount=' + result.split()[1])
+                if args.json:
+                    print(json.dumps({'ok': True, 'status': 'added',
+                                      'amount': result.split()[1]},
+                                     ensure_ascii=False))
+                else:
+                    print('ADDED verified amount=' + result.split()[1])
             elif result == 'UNVERIFIED':
                 # 兜底：新开一次读确认
                 rows = asyncio.run(fetch_recent_rows(client, args.account, want=(args.date, args.comment, label)))
                 amt = _has(rows, args.date, args.comment, label)
-                print('ADDED verified amount=' + amt if amt else 'ERROR: added but not found on re-read')
+                if args.json:
+                    if amt:
+                        print(json.dumps({'ok': True, 'status': 'added',
+                                          'amount': amt},
+                                         ensure_ascii=False))
+                    else:
+                        print('ERROR: added but not found on re-read')
+                else:
+                    print('ADDED verified amount=' + amt if amt else 'ERROR: added but not found on re-read')
                 return 0 if amt else 1
             else:
                 print('ERROR: add_record reply not ok')

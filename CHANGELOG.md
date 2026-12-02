@@ -5,8 +5,33 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-02
+
 ### 新增
 
+- 现金流预算写入 `scripts/cashflow_write.py`：预算项即 cashflow
+  明细页 LiveView 上的 cell——list/show 读取、set 改金额/名称/频率
+  （全字段回填 + validate + update_cell）、create 按品种新建
+  （pick_variety → create_cell）；写后静态读回核对（实测改值往返
+  与新建+删除测试项均通过）
+- 心理账户新建/编辑 `scripts/goals_write.py`：create 走模板选择
+  （open_creation → select_goal → save_form），edit 走
+  pick_config（cid=2 打开、表单自身 cid=3 提交，拿错直接
+  phx_error）；备忘是 textarea、值藏在 diff fragment 里，解析
+  不全时自动中止编辑防清空（实测新建/编辑/删除测试账户全程通过）
+- 保单新增 `scripts/insurance_write.py`：open_asset_creation →
+  insurance[...] 表单全字段回填 + validate_form +
+  create_insurance；`--validate-only` 只校验（实测校验通过，
+  提交路径未真写，与 v1.4 的 TRANSFER 新类型同口径）
+- 投资账户归档/取消归档：`abook_config.py` 新增 archive /
+  unarchive 子命令（设置弹窗内 archive_account /
+  unarchive_account 点击事件；归档态以账户页「已归档」徽标读回
+  核对；实测东方证券归档→取消→再归档往返通过）
+- MCP 写扩容（17 → 19 工具）：`yzyx_add_record`（记流水，
+  经 abook_record.py --json 桥，去重返回 skipped、落账返回
+  added+金额）与 `yzyx_update_assets`（更新资产总额快照，
+  经 abook_update_assets.py --json 桥）；两个脚本的 --json 模式
+  不套用 local_config 默认账户/渠道，防串账（实测均通过）
 - `scripts/abook_contrib_watch.py`：缴存类账户漏记检测——只盯本地
   配置 contrib 数组里的账户，按月判断覆盖（当月有投入或金额快照
   任一即算已记），缺一个月单独成信号；状态文件
@@ -213,7 +238,8 @@
 - 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
-[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.7.0
 [1.6.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.6.0
 [1.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.5.0
 [1.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.4.0
