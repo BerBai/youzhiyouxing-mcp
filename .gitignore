@@ -7,3 +7,4 @@ backups/
 data/watch_state.json
 data/audit_notes.json
 exports/
+data/edit_log.jsonl

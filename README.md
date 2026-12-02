@@ -1,4 +1,4 @@
-# yzyx — 有知有行网页版工具（CLI + MCP，读 + 新增记录，禁删除）
+# yzyx — 有知有行网页版工具（CLI + MCP，读 + 新增/编辑记录，删除双确认）
 
 有知有行没有官方 API / CLI / MCP。本工具走 2026-11-29 实测定案的通道：
 网页版是 Phoenix LiveView 服务端渲染，带上登录 session Cookie 直接 GET
@@ -21,9 +21,13 @@ MCP 另有 8 个只读工具（经子进程桥调用 `scripts/` 的 --json 模�
 `yzyx_members` 分成员汇总、`yzyx_calendar` 资产月历、
 `yzyx_four_money` 四笔钱、`yzyx_goals` 心理账户、`yzyx_insurances` 保单。
 
-**删除：全面禁止**（设计要求）。写入通道在代码层只白名单放行
-`create_cell_record` 一个事件，含 delete/remove 的事件名直接抛错；
-CLI 没有删除命令，MCP 没有删除工具。
+**修改 / 删除：分级确认**（2026-12-02 政策修订）。盘点格子的写入通道
+在代码层只白名单放行 `create_cell_record` 一个事件，含 delete/remove
+的事件名直接抛错，这部分不变。投资记账记录的修改与删除只经
+`scripts/abook_edit_record.py`：修改必须带 `--confirm`（一次人工
+确认），删除必须同时带 `--confirm --confirm-again`（两次人工确认），
+且每一次操作（含改前/改后值与结果）都追加写入本地操作日志
+`data/edit_log.jsonl`（不进仓库）。MCP 侧不提供修改/删除工具。
 
 **已知边界**：单个投资账户的列表与详情是页面连上 websocket 后才加载的，
 静态 GET 拿不到，CLI 只做到分组汇总；投资记账的单账户读写由
@@ -109,7 +113,7 @@ stdio server：`.venv/bin/yzyx-mcp`。给 MCP 客户端（Claude Code / Codex �
 
 投资记账的账户页是嵌套子 LiveView：须同一 websocket 先 join 父 LV、从父
 reply 提取子 session、子 join 时 `static` 传 null（传空串回 stale），数据是
-join 后异步 diff 推来的。三个脚本（都只新增、禁删除）：
+join 后异步 diff 推来的。脚本一览：
 
 | 脚本 | 用途 |
 |---|---|
@@ -118,6 +122,7 @@ join 后异步 diff 推来的。三个脚本（都只新增、禁删除）：
 | `abook_scan.py` | 多账户并发扫描（定位账户/渠道对应关系用，只读） |
 | `abook_backup.py` | 全量备份：总览 + 盘点（含每格最近记录）+ 全部投资账户完整历史，导出为单个 JSON（只读） |
 | `abook_contrib.py` | 无渠道账户的月度缴存记账（按月去重、异额拒写）；可按本地配置批量记账，配合定时任务实现自动记账 |
+| `abook_edit_record.py find/show/edit/delete` | 按 rid 或日期定位已有记录、读其当前值、修改（`--confirm` 一次确认）或删除（`--confirm --confirm-again` 两次确认）；每次操作追加本地日志 `data/edit_log.jsonl` |
 | `abook_audit.py` | 对账：重放全部投资账户历史，校验关联格余额与缴存分段差额，附久未更新清单（只读） |
 | `abook_account.py` | 单账户明细：记录范围、重放余额、累计投入/转出、月度净流量、最近记录（只读） |
 | `cell_config.py` | 盘点账户配置查看/修改：名称、分类、四笔钱归属、币种、家庭成员（改单字段、全量回填） |
