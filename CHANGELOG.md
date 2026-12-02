@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-02
+
 ### 新增
 
 - `scripts/abook_search.py`：全局记录搜索（关键词/金额/日期/类型，
@@ -190,6 +192,7 @@
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
 [Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.1.0...HEAD
+[1.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.5.0
 [1.4.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.4.0
 [1.3.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.3.0
 [1.2.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.2.0
