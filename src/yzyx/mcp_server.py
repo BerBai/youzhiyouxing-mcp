@@ -99,12 +99,21 @@ def yzyx_groups() -> str:
 def yzyx_update_cell(cid: str, amount: str, date: str = "", comment: str = "") -> str:
     """【写操作】给资产盘点账户新增一条金额记录（cid 来自 yzyx_inventory；amount 如 "12345.67"；date 为 YYYY-MM-DD，空=今天；comment 备注可空）。提交后自动读回验证并在结果中标注 verified_by_readback。本工具禁止删除：没有任何删除工具，写入通道在代码层硬禁删除类事件。"""
     import datetime
+    import os
 
     from .live import WriteError, update_cell_record
     try:
         with Client() as c:
-            result = update_cell_record(c, cid, amount,
-                                        date or datetime.date.today().isoformat(), comment)
+            prev = os.environ.get("YZYX_OP_SOURCE")
+            os.environ["YZYX_OP_SOURCE"] = "mcp:yzyx_update_cell"
+            try:
+                result = update_cell_record(c, cid, amount,
+                                            date or datetime.date.today().isoformat(), comment)
+            finally:
+                if prev is None:
+                    os.environ.pop("YZYX_OP_SOURCE", None)
+                else:
+                    os.environ["YZYX_OP_SOURCE"] = prev
             return json.dumps(result, ensure_ascii=False, indent=2)
     except AuthError as e:
         return json.dumps({"error": "auth", "message": str(e)}, ensure_ascii=False)
@@ -132,7 +141,8 @@ def yzyx_add_record(account: str, date: str, amount: str, comment: str,
         args += ["--to-account", to_account]
     if to_amount:
         args += ["--to-amount", to_amount]
-    return run_script_json("abook_record.py", args, timeout=600)
+    return run_script_json("abook_record.py", args, timeout=600,
+                           source="mcp:yzyx_add_record")
 
 
 @mcp.tool()
@@ -158,7 +168,8 @@ def yzyx_update_assets(account: str = "", name: str = "", total: str = "",
             args += ["--channel", pair]
     if date:
         args += ["--date", date]
-    return run_script_json("abook_update_assets.py", args, timeout=600)
+    return run_script_json("abook_update_assets.py", args, timeout=600,
+                           source="mcp:yzyx_update_assets")
 
 
 @mcp.tool()
@@ -201,7 +212,8 @@ def yzyx_cashflow_write(action: str, category: str = "expense", year: int = 2026
     if action not in ("list", "show", "set", "create"):
         return json.dumps({"error": "bad_args", "message": f"未知 action {action}"},
                           ensure_ascii=False)
-    return run_script_json("cashflow_write.py", args, timeout=600)
+    src = "mcp:yzyx_cashflow_write" if action in ("set", "create") else None
+    return run_script_json("cashflow_write.py", args, timeout=600, source=src)
 
 
 @mcp.tool()
@@ -243,7 +255,8 @@ def yzyx_goals_write(action: str, mid: str = "", name: str = "",
     if action not in ("list", "show", "create", "edit"):
         return json.dumps({"error": "bad_args", "message": f"未知 action {action}"},
                           ensure_ascii=False)
-    return run_script_json("goals_write.py", args, timeout=600)
+    src = "mcp:yzyx_goals_write" if action in ("create", "edit") else None
+    return run_script_json("goals_write.py", args, timeout=600, source=src)
 
 
 @mcp.tool()
@@ -288,7 +301,8 @@ def yzyx_abook_config(action: str, account_id: str = "", name: str = "",
     if action not in ("show", "set", "archive", "unarchive"):
         return json.dumps({"error": "bad_args", "message": f"未知 action {action}"},
                           ensure_ascii=False)
-    return run_script_json("abook_config.py", args, timeout=600)
+    src = "mcp:yzyx_abook_config" if action in ("set", "archive", "unarchive") else None
+    return run_script_json("abook_config.py", args, timeout=600, source=src)
 
 
 @mcp.tool()

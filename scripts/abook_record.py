@@ -37,6 +37,7 @@ import websockets
 from bs4 import BeautifulSoup
 
 from yzyx.client import BASE, UA, Client, env_proxy
+from yzyx.op_log import log_op
 
 PAGE_TMPL = '/abooks/accounts/{aid}'
 CHILD_TMPL = 'lv:account-book-account-detail-{aid}'
@@ -291,13 +292,23 @@ def main():
             result = asyncio.run(add_record_flow(
                 client, args.account, args.date, args.amount, args.comment,
                 args.channel, args.rtype, args.to_account, args.to_amount))
+            _detail = {'date': args.date, 'amount': args.amount,
+                       'record_type': args.rtype, 'channel': args.channel,
+                       'comment': args.comment, 'to_account': args.to_account,
+                       'to_amount': args.to_amount}
+            _target = {'id': args.account}
             if result == 'SKIPPED':
+                log_op('add_record', target=_target, detail=_detail,
+                       result={'status': 'skipped', 'summary': '同笔记录已存在，去重跳过'})
                 if args.json:
                     print(json.dumps({'ok': True, 'status': 'skipped'},
                                      ensure_ascii=False))
                 else:
                     print('SKIPPED already exists')
             elif result.startswith('VERIFIED'):
+                log_op('add_record', target=_target, detail=_detail,
+                       result={'status': 'ok',
+                               'summary': f'读回验证通过 amount={result.split()[1]}'})
                 if args.json:
                     print(json.dumps({'ok': True, 'status': 'added',
                                       'amount': result.split()[1]},
@@ -308,6 +319,10 @@ def main():
                 # 兜底：新开一次读确认
                 rows = asyncio.run(fetch_recent_rows(client, args.account, want=(args.date, args.comment, label)))
                 amt = _has(rows, args.date, args.comment, label)
+                log_op('add_record', target=_target, detail=_detail,
+                       result={'status': 'ok' if amt else 'error',
+                               'summary': f'兜底重读验证 amount={amt}' if amt
+                                          else 'added but not found on re-read'})
                 if args.json:
                     if amt:
                         print(json.dumps({'ok': True, 'status': 'added',
@@ -319,6 +334,8 @@ def main():
                     print('ADDED verified amount=' + amt if amt else 'ERROR: added but not found on re-read')
                 return 0 if amt else 1
             else:
+                log_op('add_record', target=_target, detail=_detail,
+                       result={'status': 'error', 'summary': 'add_record reply not ok'})
                 print('ERROR: add_record reply not ok')
                 return 1
     finally:

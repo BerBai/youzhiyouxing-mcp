@@ -31,6 +31,7 @@ from bs4 import BeautifulSoup
 
 from yzyx.cli import fetch_inventory
 from yzyx.client import BASE, UA, Client, env_proxy
+from yzyx.op_log import log_op
 
 ALLOWED = {'open_asset_creation', 'pick_variety', 'validate_form', 'create_cell'}
 FIELDS = ('type', 'category', 'family_member_id', 'name', 'total_amount',
@@ -202,9 +203,21 @@ def main():
         row = next((a for a in inv['accounts']
                     if a['name'] == args.name and a['category'] == args.category), None)
         if row:
+            log_op('cell_create',
+                   target={'id': row['cid'], 'name': row['name']},
+                   detail={'category': args.category, 'variety': args.variety,
+                           'amount': args.amount, 'currency': args.currency,
+                           'four_money': args.four_money},
+                   result={'status': 'ok',
+                           'summary': f"盘点读回 金额 {row['amount']} 日期 {row['date']}"})
             print(f"CREATED cid={row['cid']} · {row['name']} · {row['category']} · "
                   f"金额 {row['amount']} · 日期 {row['date']}")
             return 0
+        log_op('cell_create', target={'name': args.name},
+               detail={'category': args.category, 'variety': args.variety,
+                       'amount': args.amount},
+               result={'status': 'unverified',
+                       'summary': '提交成功但盘点里暂未找到该账户'})
         print('WARN 提交成功但盘点里暂未找到该账户，可能有延迟，请稍后核对。')
         return 0
     finally:

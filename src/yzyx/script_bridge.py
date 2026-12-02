@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,10 +23,13 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 
 
-def run_script_json(script: str, args: list[str], timeout: int = 300) -> str:
+def run_script_json(script: str, args: list[str], timeout: int = 300,
+                    source: str | None = None) -> str:
     """运行 scripts/<script> 并原样返回其 stdout（应为 JSON 文本）。
 
     失败时返回 {"error": ..., "message": ...} 的 JSON 字符串。
+    source 非空时以环境变量 YZYX_OP_SOURCE 传给子进程，脚本侧统一
+    操作日志（op_log）据此把来源标成 mcp:<工具名>，不在本层重复记账。
     """
     path = SCRIPTS / script
     if not path.exists():
@@ -33,11 +37,14 @@ def run_script_json(script: str, args: list[str], timeout: int = 300) -> str:
             {"error": "unavailable",
              "message": f"脚本 {script} 不在 {SCRIPTS}（MCP 桥需要仓库 checkout）"},
             ensure_ascii=False)
+    env = None
+    if source:
+        env = {**os.environ, "YZYX_OP_SOURCE": source}
     try:
         proc = subprocess.run(
             [sys.executable, str(path), *args],
             cwd=str(ROOT), capture_output=True, text=True, timeout=timeout,
-            check=False)
+            check=False, env=env)
     except subprocess.TimeoutExpired:
         return json.dumps({"error": "timeout",
                            "message": f"{script} 超过 {timeout}s 未完成"},

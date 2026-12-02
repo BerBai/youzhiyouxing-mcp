@@ -37,6 +37,7 @@ import websockets
 from bs4 import BeautifulSoup
 
 from yzyx.client import BASE, UA, Client, env_proxy, load_cookie
+from yzyx.op_log import log_op
 
 FIELDS = ("name", "category", "amount", "periodic", "type", "year")
 
@@ -286,8 +287,16 @@ def main() -> int:
                                     args.cellid))
             after = list_cells(client, args.category, args.year)
             if any(c["cellid"] == str(args.cellid) for c in after):
+                log_op("cashflow_delete",
+                       target={"id": args.cellid},
+                       detail={"category": args.category, "year": args.year},
+                       result={"status": "error", "summary": "删除已提交但读回该项仍在"})
                 print("删除已提交但读回该项仍在")
                 return 1
+            log_op("cashflow_delete",
+                   target={"id": args.cellid},
+                   detail={"category": args.category, "year": args.year},
+                   result={"status": "ok", "summary": "读回确认已删除"})
             emit({"ok": True, "deleted": args.cellid,
                   "verified_by_readback": True},
                  f"VERIFIED deleted: {args.cellid}")
@@ -317,8 +326,20 @@ def main() -> int:
             after = list_cells(client, args.category, args.year)
             hit = [c for c in after if args.name in c["text"]]
             if not hit:
+                log_op("cashflow_create",
+                       target={"name": args.name},
+                       detail={"category": args.category, "year": args.year,
+                               "variety": args.variety, "amount": args.amount,
+                               "periodic": args.periodic},
+                       result={"status": "error", "summary": "创建已提交但读回未找到该项"})
                 print("创建已提交但读回未找到该项")
                 return 1
+            log_op("cashflow_create",
+                   target={"id": hit[0]["cellid"], "name": args.name},
+                   detail={"category": args.category, "year": args.year,
+                           "variety": args.variety, "amount": args.amount,
+                           "periodic": args.periodic},
+                   result={"status": "ok", "summary": f"读回 {hit[0]['text']}"})
             emit({"ok": True, "created": hit[0]},
                  f"VERIFIED created: {hit[0]['cellid']}: {hit[0]['text']}")
             return 0
@@ -354,6 +375,14 @@ def main() -> int:
                                 args.cellid, form, cid))
         after = {c["cellid"]: c["text"]
                  for c in list_cells(client, args.category, args.year)}
+        log_op("cashflow_set",
+               target={"id": args.cellid},
+               detail={"category": args.category, "year": args.year,
+                       "amount": args.amount, "name": args.name,
+                       "periodic": args.periodic,
+                       "category_name": args.category_name},
+               result={"status": "ok",
+                       "summary": f"读回 {after.get(args.cellid)}"})
         emit({"ok": True, "cellid": args.cellid,
               "verified_text": after.get(args.cellid)},
              f"VERIFIED {args.cellid}: {after.get(args.cellid)}")

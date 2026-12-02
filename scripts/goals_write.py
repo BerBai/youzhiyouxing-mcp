@@ -36,6 +36,7 @@ from bs4 import BeautifulSoup
 from goals_report import parse_goals
 
 from yzyx.client import BASE, UA, Client, env_proxy, load_cookie
+from yzyx.op_log import log_op
 
 NS = "mental_account"
 
@@ -311,8 +312,12 @@ def main() -> int:
             links = sorted(set(re.findall(
                 r'href="/goals\?mid=(\d+)"', str(soup))))
             if str(args.mid) in links:
+                log_op("goal_delete", target={"id": args.mid}, detail={},
+                       result={"status": "error", "summary": "删除已提交但读回仍在"})
                 print("删除已提交但读回该心理账户仍在")
                 return 1
+            log_op("goal_delete", target={"id": args.mid}, detail={},
+                   result={"status": "ok", "summary": "读回确认已删除"})
             if args.json:
                 print(json.dumps({"ok": True, "deleted": args.mid,
                                   "verified_by_readback": True},
@@ -341,8 +346,14 @@ def main() -> int:
             hit = [g for g in goals if args.name in json.dumps(
                 g, ensure_ascii=False)]
             if not hit:
+                log_op("goal_create", target={"name": args.name},
+                       detail={"changes": overrides},
+                       result={"status": "error", "summary": "创建已提交但读回未找到"})
                 print("创建已提交但读回未找到该心理账户")
                 return 1
+            log_op("goal_create", target={"name": args.name},
+                   detail={"changes": overrides},
+                   result={"status": "ok", "summary": f"读回 {hit[0]}"})
             if args.json:
                 print(json.dumps({"ok": True, "created": hit[0]},
                                  ensure_ascii=False, default=str))
@@ -351,6 +362,9 @@ def main() -> int:
             return 0
         asyncio.run(edit_goal(client, args.mid, overrides))
         form, _ = asyncio.run(read_edit_form(client, args.mid))
+        log_op("goal_edit", target={"id": args.mid},
+               detail={"changes": overrides},
+               result={"status": "ok", "summary": "读回编辑表单已核对"})
         if args.json:
             print(json.dumps({"ok": True, "mid": args.mid, "form": form},
                              ensure_ascii=False))

@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-02
+
+### 新增
+
+- 统一本地操作日志 `src/yzyx/op_log.py`：所有写路径在最终结果
+  确定后往 `data/op_log.jsonl`（gitignore、不进仓库）追一条，
+  字段含时间（+08:00）、来源（脚本名；经 MCP 桥调用时由
+  script_bridge 以环境变量注入 `mcp:<工具名>`）、动作、目标
+  （账户/格子 id + 名称）、关键参数与结果（ok/skipped/error +
+  读回摘要）。接入点：abook_record、abook_update_assets、
+  abook_contrib（按账户逐条）、abook_config（set/archive/
+  unarchive）、cashflow_write（set/create/delete）、goals_write
+  （create/edit/delete）、insurance_write（validate-only 亦记、
+  注明未提交）、cell_create、cell_config、盘点 update
+  （live.update_cell_record，CLI 与 MCP yzyx_update_cell 同路径）；
+  abook_edit_record 保留原 edit_log.jsonl 细账的同时也往总账
+  追一条。日志写入失败只提示 stderr、绝不拖垮主操作；MCP 侧
+  不重复记账（桥落账即覆盖）。新增离线测试 4 个。
+
 ## [1.8.0] - 2026-12-02
 
 ### 新增

@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from abook_record import _connect, _drain, _rows_from
 
 from yzyx.client import Client
+from yzyx.op_log import log_op as unified_log_op
 
 LOG_PATH = Path(__file__).resolve().parent.parent / "data" / "edit_log.jsonl"
 
@@ -177,6 +178,11 @@ async def _run(args) -> int:
                 log_op({"action": "delete", "account": args.account,
                         "rid": rid, "before": before, "after": None,
                         "ok": ok})
+                unified_log_op(
+                    "edit_record_delete", target={"id": args.account},
+                    detail={"rid": rid, "before": before},
+                    result={"status": "ok" if ok else "error",
+                            "summary": "细账见 data/edit_log.jsonl"})
                 print("删除结果:", "已提交" if ok else rep)
                 return 0 if ok else 1
 
@@ -210,6 +216,11 @@ async def _run(args) -> int:
                 log_op({"action": "edit", "account": args.account,
                         "rid": rid, "before": before,
                         "after": overrides, "ok": False, "error": errs})
+                unified_log_op(
+                    "edit_record_edit", target={"id": args.account},
+                    detail={"rid": rid, "changes": overrides},
+                    result={"status": "error",
+                            "summary": f"校验未通过 {errs}；细账见 data/edit_log.jsonl"})
                 print("校验未通过:", errs, file=sys.stderr)
                 return 1
             r = await send(ctopic, "event", {
@@ -224,6 +235,11 @@ async def _run(args) -> int:
                         f"create_record[{k}]": v
                         for k, v in overrides.items()}},
                     "ok": ok})
+            unified_log_op(
+                "edit_record_edit", target={"id": args.account},
+                detail={"rid": rid, "changes": overrides},
+                result={"status": "ok" if ok else "error",
+                        "summary": "细账见 data/edit_log.jsonl"})
             print("修改结果:", "已提交" if ok else rep)
             return 0 if ok else 1
         finally:

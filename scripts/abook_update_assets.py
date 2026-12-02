@@ -26,6 +26,7 @@ import account_map
 from abook_record import QUIET, _connect, _drain, _rows_from
 
 from yzyx.client import Client
+from yzyx.op_log import log_op
 
 
 async def session_update(client, aid, date, fields, entry=None):
@@ -106,6 +107,14 @@ async def run_async(args):
 
     fields = build_fields(entry, args.total, args.channel)
 
+    def _log(status, summary, account_id=None):
+        log_op('update_assets',
+               target={'id': account_id or aid,
+                       'name': (entry or {}).get('name') or args.name},
+               detail={'date': args.date, 'total': args.total,
+                       'channels': args.channel},
+               result={'status': status, 'summary': summary})
+
     if args.dry_run:
         print('dry-run: account =', aid, '| fields =', fields)
         return 0
@@ -118,6 +127,7 @@ async def run_async(args):
                 info('cache stale: 指纹不符，作废缓存并重扫')
                 aid, entry = None, None
             elif status == 'OK':
+                _log('ok', f'当日读回 rows={today}')
                 if args.json:
                     print(json.dumps({'ok': True, 'account': aid,
                                       'date': args.date, 'rows': today},
@@ -127,6 +137,7 @@ async def run_async(args):
                     print('rows on', args.date, ':', today)
                 return 0
             else:
+                _log('error', 'add_record reply not ok')
                 print('ERROR: add_record reply not ok')
                 return 1
         if not aid:
@@ -142,8 +153,10 @@ async def run_async(args):
             fields = build_fields(entry, args.total, args.channel)
             status, today = await session_update(client, aid, args.date, fields, entry=None)
             if status != 'OK':
+                _log('error', f'重扫后写入失败 status={status}', account_id=aid)
                 print('ERROR: 重扫后写入失败', status)
                 return 1
+            _log('ok', f'重扫后写入，当日读回 rows={today}', account_id=aid)
             if args.json:
                 print(json.dumps({'ok': True, 'account': aid,
                                   'date': args.date, 'rows': today},

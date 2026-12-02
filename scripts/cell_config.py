@@ -32,6 +32,7 @@ from yzyx import parsers
 from yzyx.cli import fetch_inventory
 from yzyx.client import BASE, UA, Client, env_proxy
 from yzyx.live import _parse_lv
+from yzyx.op_log import log_op
 
 ALLOWED = {'pick_cell_config', 'validate_form', 'update_cell'}
 FIELDS = ('name', 'category', 'family_member_id', 'four_money', 'currency')
@@ -268,6 +269,10 @@ def main():
         old, _new = asyncio.run(set_config(client, args.cid, overrides))
         inv = fetch_inventory(client)
         row = next((a for a in inv['accounts'] if a['cid'] == args.cid), None)
+        log_op('cell_set_config', target={'id': args.cid},
+               detail={'changes': {f: [old.get(f), v] for f, v in overrides.items()}},
+               result={'status': 'ok',
+                       'summary': f"盘点读回 {row['name'] if row else '（未找到）'}"})
         for f, v in overrides.items():
             print(f'  {f}: {old.get(f)} -> {v}')
         print(f"读回验证: 盘点里该格 = {row['name'] if row else '（未找到）'} · "

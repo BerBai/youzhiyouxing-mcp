@@ -31,6 +31,7 @@ sys.path.insert(0, str(_ROOT / 'src'))
 from abook_record import QUIET, _connect, _drain, _rows_from
 
 from yzyx.client import Client
+from yzyx.op_log import log_op
 
 
 def _norm_amount(s):
@@ -128,6 +129,13 @@ def main():
             except Exception as e:  # noqa: BLE001 — 批量模式下单个账户失败不拖垮其余
                 result = f'ERROR {type(e).__name__}: {str(e)[:120]}'
             print(f'{account}: {result}')
+            _st = ('ok' if result.startswith('ADDED')
+                   else 'skipped' if result.startswith('SKIPPED')
+                   else 'error')
+            log_op('contrib', target={'id': account},
+                   detail={'date': args.date, 'amount': amount,
+                           'record_type': 'TRANSFER_IN', 'comment': comment},
+                   result={'status': _st, 'summary': result})
             if not result.startswith(('ADDED', 'SKIPPED')):
                 worst = 1
     finally:

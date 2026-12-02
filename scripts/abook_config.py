@@ -45,6 +45,7 @@ sys.path.insert(0, str(_ROOT / 'src'))
 from abook_record import _connect, _drain, _rows_from
 
 from yzyx.client import Client
+from yzyx.op_log import log_op
 
 FIELDS = ('name', 'memo', 'four_money', 'currency', 'expected_investment_term',
           'expected_annualized_returns', 'view_ids', 'perspective')
@@ -268,6 +269,10 @@ def main():
             want = args.cmd == 'archive'
             before = asyncio.run(read_archive_state(client, aid))
             if before == want:
+                log_op(args.cmd, target={'id': aid},
+                       detail={'archived': want},
+                       result={'status': 'skipped',
+                               'summary': f'已是{"归档" if want else "未归档"}态'})
                 if args.json:
                     print(json.dumps({'ok': True, 'account': aid,
                                       'archived': before, 'changed': False},
@@ -276,6 +281,10 @@ def main():
                     print(f'账户已是{"归档" if want else "未归档"}态，无需操作')
                 return 0
             asyncio.run(set_archive(client, aid, want))
+            log_op(args.cmd, target={'id': aid},
+                   detail={'archived': want},
+                   result={'status': 'ok',
+                           'summary': f'归档态 {before} -> {want}（读回验证）'})
             if args.json:
                 print(json.dumps({'ok': True, 'account': aid,
                                   'archived': want, 'changed': True,
@@ -324,6 +333,9 @@ def main():
             return 2
         missing = [f for f in FIELDS if f not in values]
         if missing:
+            log_op('set_config', target={'id': aid}, detail={'changes': overrides},
+                   result={'status': 'error',
+                           'summary': f'当前值解析不全缺字段 {missing}，已中止未写入'})
             print(f'ERROR: 当前值解析不全，缺字段 {missing}，已中止（未写入）。'
                   '（memo 非空且无法可靠解析时也会中止）')
             return 1
@@ -332,8 +344,13 @@ def main():
         after = asyncio.run(read_settings(client, aid))
         bad = [f for f in FIELDS if str(after.get(f)) != str(new_values.get(f))]
         if bad:
+            log_op('set_config', target={'id': aid}, detail={'changes': overrides},
+                   result={'status': 'error',
+                           'summary': f'读回核对不一致字段 {bad}'})
             print(f'ERROR: 读回核对不一致字段 {bad}：{ {f: after.get(f) for f in bad} }')
             return 1
+        log_op('set_config', target={'id': aid}, detail={'changes': overrides},
+               result={'status': 'ok', 'summary': '读回验证全部字段一致'})
         if args.json:
             print(json.dumps({'ok': True, 'account': aid,
                               'changed': {f: [values.get(f), v]

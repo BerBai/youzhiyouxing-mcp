@@ -25,6 +25,7 @@ from bs4 import BeautifulSoup
 
 from . import parsers
 from .client import BASE, UA, Client, env_proxy
+from .op_log import log_op
 
 ALLOWED_EVENTS = {"create_cell_record"}
 _FORBIDDEN_WORDS = ("delete", "remove", "destroy", "drop")
@@ -94,10 +95,18 @@ async def _join_and_push(lv: dict, cookie: str, page: str, payload: dict) -> dic
 
 def update_cell_record(client: Client, cid: str, amount: str,
                        record_date: str, comment: str = "") -> dict:
-    """给盘点账户 cid 新增一条记录（金额快照）。写后自动读回验证。"""
+    """给盘点账户 cid 新增一条记录（金额快照）。写后自动读回验证。
+
+    结果确定后记统一操作日志（op_log）；金额格式错误也记一条 error。
+    source 经环境变量 YZYX_OP_SOURCE 区分（MCP 工具会注入 mcp:<工具名>，
+    CLI 直调则回落脚本名）。
+    """
     try:
         amt = Decimal(amount.replace(",", ""))
     except InvalidOperation:
+        log_op("update_cell", target={"id": cid},
+               detail={"date": record_date, "amount": amount, "comment": comment},
+               result={"status": "error", "summary": "金额格式不对"})
         raise WriteError(f"金额格式不对：{amount}")
     page = f"/balance/inventory?cid={cid}"
     html = client.get_html(page)
@@ -115,9 +124,15 @@ def update_cell_record(client: Client, cid: str, amount: str,
     verified = any(
         r["date"] == record_date and Decimal(r["amount"].replace(",", "")) == amt
         for r in after.get("recent_records", []))
-    return {
+    result = {
         "cid": cid, "amount": str(amt), "date": record_date, "comment": comment,
         "reply_status": reply.get("status"),
         "verified_by_readback": verified,
         "current_amount": after.get("current_amount"),
     }
+    log_op("update_cell", target={"id": cid},
+           detail={"date": record_date, "amount": str(amt), "comment": comment},
+           result={"status": "ok" if verified else "unverified",
+                   "summary": f"current_amount={result['current_amount']} "
+                              f"verified_by_readback={verified}"})
+    return result

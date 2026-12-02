@@ -36,6 +36,7 @@ from goals_write import _collect, _session
 from insurances import parse_insurances
 
 from yzyx.client import Client
+from yzyx.op_log import log_op
 
 NS = "insurance"
 
@@ -169,6 +170,10 @@ def main() -> int:
         result = asyncio.run(create_insurance(client, overrides,
                                               args.validate_only))
         if result == "validated":
+            log_op("insurance_create", target={"name": args.name},
+                   detail={"fields": overrides, "validate_only": True},
+                   result={"status": "validated",
+                           "summary": "校验通过，未提交（validate-only）"})
             print("VALIDATED 校验通过（未提交）")
             return 0
         soup = BeautifulSoup(client.get_html("/insurances"),
@@ -176,8 +181,14 @@ def main() -> int:
         policies = parse_insurances(soup)
         hit = [i for i in policies["items"] if args.name in i]
         if not hit:
+            log_op("insurance_create", target={"name": args.name},
+                   detail={"fields": overrides},
+                   result={"status": "error", "summary": "创建已提交但读回未找到该保单"})
             print("创建已提交但读回未找到该保单")
             return 1
+        log_op("insurance_create", target={"name": args.name},
+               detail={"fields": overrides},
+               result={"status": "ok", "summary": f"读回 {hit[0]}"})
         print(f"VERIFIED created: {hit[0]}")
         return 0
     finally:
