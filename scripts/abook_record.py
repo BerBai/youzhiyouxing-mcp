@@ -154,9 +154,13 @@ TYPE_LABELS = {'TRANSFER_IN': '投入', 'TRANSFER_OUT': '转出', 'TRANSFER_TO':
 
 
 def _has(rows, date, comment, label='投入'):
+    # 站点列表行里类型/备注常与渠道拼在同一单元格（如「转出 · 示例渠道」），
+    # 元组精确匹配会漏掉；改按子串匹配整行拼接文本。金额允许负号（转出行常显负数）。
     for txt in rows:
-        if date in txt and comment in txt and label in txt:
-            return next((x for x in txt if re.fullmatch(r'[\d,]+\.\d{2}', x)), None)
+        joined = ' '.join(txt)
+        if date in joined and comment in joined and label in joined:
+            m = re.search(r'-?[\d,]+\.\d{2}', joined)
+            return m.group(0) if m else None
     return None
 
 

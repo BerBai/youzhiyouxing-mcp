@@ -44,3 +44,23 @@ def test_has_matches_by_label():
             ("2026-12-01", "投入", "示例渠道", "备注", "100.00")}
     assert rec._has(rows, "2026-12-01", "备注", "转出") == "100.00"
     assert rec._has(rows, "2026-12-01", "备注", "转到") is None
+
+
+def test_has_matches_combined_type_cell_and_negative_amount():
+    # 实测形状：转出行已落账，_has 却误报未找到。
+    # 根因：类型与渠道拼在同一单元格（「转出 · 示例渠道」），精确匹配失效；
+    # 转出金额常显负数。
+    rows = {("2026-01-15", "转出 · 示例渠道", "拆分至示例账户 9999999",
+             "-1,234.56")}
+    assert rec._has(rows, "2026-01-15", "拆分至示例账户",
+                    "转出") == "-1,234.56"
+    # 备注只给前缀（列表截断情形）也能匹配
+    assert rec._has(rows, "2026-01-15", "拆分至示例",
+                    "转出") == "-1,234.56"
+
+
+def test_has_still_rejects_wrong_label():
+    rows = {("2026-01-15", "转出 · 示例渠道", "拆分至示例账户 9999999",
+             "-1,234.56")}
+    assert rec._has(rows, "2026-01-15", "拆分至示例账户", "投入") is None
+    assert rec._has(rows, "2026-01-16", "拆分至示例账户", "转出") is None
