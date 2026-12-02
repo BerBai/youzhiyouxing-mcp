@@ -20,7 +20,7 @@
   python3 scripts/abook_edit_record.py edit --account 100010 --rid 87654321 \
       --total-amount 12345.67 --confirm
   python3 scripts/abook_edit_record.py edit --account 100010 --rid <rid> \
-      --comment "2023年利息12.34" --confirm
+      --comment "示例备注" --confirm
   python3 scripts/abook_edit_record.py delete --account 100010 --rid <rid> \
       --confirm --confirm-again
 

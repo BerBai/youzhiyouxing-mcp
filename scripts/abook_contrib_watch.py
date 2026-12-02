@@ -35,6 +35,7 @@ from yzyx.client import Client
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "data" / "local_config.json"
+ACCOUNT_MAP_PATH = ROOT / "data" / "account_map.json"
 STATE_PATH = ROOT / "data" / "contrib_watch_state.json"
 CONTRIB_DAY = 25  # 每月缴存自动记账日
 
@@ -145,7 +146,14 @@ def main() -> int:
             "still_missing": current_keys,
         }, ensure_ascii=False))
     else:
-        names = {"100008": "公积金", "100009": "医保", "100010": "社保-江苏"}
+        names = {}
+        if ACCOUNT_MAP_PATH.exists():
+            try:
+                amap = json.loads(ACCOUNT_MAP_PATH.read_text(encoding="utf-8"))
+                names = {aid: info.get("name", aid)
+                         for aid, info in amap.get("accounts", {}).items()}
+            except (ValueError, OSError):
+                names = {}
         for r in results:
             label = names.get(r["account"], r["account"])
             if "error" in r:
