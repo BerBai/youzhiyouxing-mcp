@@ -12,6 +12,17 @@
   yzyx update <cid> <金额>       【写】给盘点账户新增一条记录（默认今天，
                                  --date 指定日期，--comment 备注；会先确认，
                                  --yes 跳过确认）。本工具禁止删除，没有删除命令。
+  yzyx channels <账户>           渠道检测（只读）：探测投资账户是单金额
+                                 还是多渠道、渠道顺序，与本地缓存比对；
+                                 <账户> 为账户 id 或本地映射里的账户名/
+                                 渠道名。--refresh 把实时结果写回本地缓存。
+                                 --delete-channel <名> 删渠道（金额须 0，
+                                 真保存须 --confirm --confirm-again）、
+                                 --add-channel <名> --channel 名=金额...
+                                 加渠道（真保存须 --confirm）；两者都可
+                                 先 --dry-run。增删不进 MCP。
+                                 经 scripts/abook_channels.py 子进程执行，
+                                 需仓库 checkout 在位。
 全部命令支持 --json。
 """
 from __future__ import annotations
@@ -97,7 +108,66 @@ def main(argv=None) -> int:
     pu.add_argument("--date", default=None, help="记录日期 YYYY-MM-DD，默认今天")
     pu.add_argument("--comment", default="")
     pu.add_argument("--yes", action="store_true", help="跳过确认直接写入")
+    pch = sub.add_parser("channels", help="渠道检测（只读探测，--refresh 刷新本地缓存）")
+    pch.add_argument("account", help="账户 id，或本地映射里的账户名/渠道名")
+    pch.add_argument("--refresh", action="store_true",
+                     help="把实时探测结果写回本地缓存 data/account_map.json")
+    pch.add_argument("--delete-channel", metavar="NAME",
+                     help="删除渠道（金额须为 0；真保存须双确认）")
+    pch.add_argument("--add-channel", metavar="NAME",
+                     help="新增渠道（须用 --channel 给全保存后拆分）")
+    pch.add_argument("--channel", action="append", default=[],
+                     help="保存后拆分：渠道名=金额，可多次")
+    pch.add_argument("--dry-run", action="store_true",
+                     help="增删渠道只定位+护栏+validate，不保存")
+    pch.add_argument("--confirm", action="store_true", help="一次人工确认")
+    pch.add_argument("--confirm-again", action="store_true",
+                     help="第二次人工确认（删渠道）")
     args = p.parse_args(argv)
+
+    if args.cmd == "channels":
+        # 探测走 websocket 子 LiveView，复用 scripts 层实现（同 MCP 桥）。
+        from .script_bridge import run_script_json
+        script_args = [args.account, "--json"]
+        if args.refresh:
+            script_args.append("--refresh")
+        if args.delete_channel:
+            script_args += ["--delete-channel", args.delete_channel]
+        if args.add_channel:
+            script_args += ["--add-channel", args.add_channel]
+        for kv in args.channel:
+            script_args += ["--channel", kv]
+        if args.dry_run:
+            script_args.append("--dry-run")
+        if args.confirm:
+            script_args.append("--confirm")
+        if args.confirm_again:
+            script_args.append("--confirm-again")
+        out = run_script_json("abook_channels.py", script_args, timeout=300)
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            print(out, file=sys.stderr)
+            return 3
+        if isinstance(data, dict) and data.get("error"):
+            print(json.dumps(data, ensure_ascii=False, indent=2) if args.json
+                  else f"渠道操作失败：{data.get('message', data['error'])}",
+                  file=sys.stderr)
+            return 3
+        if args.json:
+            _print(data, True)
+        elif data.get("action") in ("delete_channel", "add_channel"):
+            verb = "删除" if data["action"] == "delete_channel" else "新增"
+            mode = "dry-run（未保存）" if data.get("dry_run") else "已保存并重探确认"
+            print(f"{verb}渠道 {data.get('channel')}：{mode}")
+            print(f"  账户 {data.get('account')} 最新快照 rid={data.get('rid')} "
+                  f"日期 {data.get('record_date')} 合计 {data.get('total')}")
+            print(f"  保存前: {data.get('before')}")
+            print(f"  保存后: {data.get('after')}")
+        else:
+            from .channels import format_channels
+            print(format_channels(data))
+        return 0
 
     try:
         with Client() as c:

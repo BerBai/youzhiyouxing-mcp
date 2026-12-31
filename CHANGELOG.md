@@ -3,7 +3,36 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.9.0] - 2026-12-31
+
+### 新增
+
+- 渠道检测正式接口：CLI `yzyx channels <账户>` 与 MCP 只读工具
+  `yzyx_channels`（经 `scripts/abook_channels.py` 子进程，复用
+  `account_map.probe_form` 探测）。返回表单形态（total 单金额 /
+  composition 多渠道带顺序）、币种，并与本地账户映射缓存比对
+  返回 stale/diff；默认只读不写任何东西，`--refresh` /
+  `refresh=true` 把实时结果写回本地缓存（保留 name/cell_id、
+  缴存类 kind 不覆盖、渠道别名同步重建，写后读回核对）。
+  纯逻辑在 `src/yzyx/channels.py`，新增离线测试 8 个。
+- 渠道增删正式接口（CLI/脚本层，不进 MCP）：站点无删/加渠道
+  按钮，编辑最新 TOTAL_ASSETS 快照时省略渠道行保存即删渠道
+  （实测），带上新渠道行保存即可加渠道（实测）。`yzyx channels
+  <账户> --delete-channel <名>`（金额须为 0、真保存双确认）、
+  `--add-channel <名> --channel 名=金额...`（新拆分合计须与
+  现快照严格相等、已有渠道不能少、真保存一次确认）；两者
+  `--dry-run` 只定位最新快照、过护栏并走 validate_form 不
+  保存，真保存后 fresh 重探确认、刷新本地缓存并写
+  edit_log/op_log。新增离线测试 8 个。
+
+- 现金流按年读取补齐：`scripts/cashflow.py` 改读带 year 参数的
+  主页，任意年份的年度汇总、支出预算追踪与收入追踪（12 个月卡
+  状态：未记录 / 待记录 / 未来 / 已记录）均可读；无汇总年份回退
+  明细页预估口径。
+- 心理账户↔现金流推演脚本 `scripts/goals_cashflow_forecast.py`
+  （只读）：所需月供合计 vs 月结余覆盖率，叠加一次性/定期支出
+  看最低点与断档月；工资默认取收入追踪实际月均，起始现金=
+  人民币流动资金−负债（外币单列不混算）。新增离线测试。
 
 ## [1.8.3] - 2026-12-03
 
@@ -318,7 +347,12 @@
 - 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
-[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.9.0
+[1.8.3]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.8.3
+[1.8.2]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.8.2
+[1.8.1]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.8.1
+[1.8.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.8.0
 [1.7.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.7.0
 [1.6.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.6.0
 [1.5.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.5.0

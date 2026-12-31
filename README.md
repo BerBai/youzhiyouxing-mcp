@@ -14,6 +14,7 @@
 | `cell <cid>` / `yzyx_cell` | 单个盘点账户的当前金额与最近记录 |
 | `groups` / `yzyx_groups` | 投资记账分组汇总：每组总资产、累计收益、年化收益率 |
 | `update <cid> <金额>` / `yzyx_update_cell` | **【写】**给盘点账户新增一条记录（日期/备注可选），写后自动读回验证 |
+| `channels <账户>` / `yzyx_channels` | 渠道检测（只读）：探测投资账户是单金额还是多渠道、渠道顺序，与本地缓存比对标过期；`--refresh` / `refresh=true` 把实时结果写回本地缓存（不写站点）。CLI 另有渠道增删（不进 MCP）：`--delete-channel <名>`（金额须 0、双确认）、`--add-channel <名> --channel 名=金额...`（合计须与现快照相等、一次确认），均可先 `--dry-run` |
 
 MCP 另有只读桥接工具（经子进程桥调用 `scripts/` 的 --json 模式，
 需仓库 checkout 在位）：`yzyx_account` 单投资账户明细、
@@ -32,7 +33,7 @@ v1.8 起再增九个工具：`yzyx_monthly_report` 月度财务简报（归因 /
 `yzyx_cashflow_forecast` 未来现金流推演（纯本地计算）、
 `yzyx_audit` 全量对账、`yzyx_watch` 异常巡检（只读模式，不写
 状态）、`yzyx_attribution` 资产归因、`yzyx_trend` 月度净值趋势——
-至此 MCP 共 28 个工具。删除类操作仍只在脚本层（现金流预算项与
+至此 MCP 共 28 个工具；其后新增 `yzyx_channels` 渠道检测只读工具，现共 29 个。删除类操作仍只在脚本层（现金流预算项与
 心理账户的 delete 子命令，均须 --yes 且不进 MCP）。
 
 **修改 / 删除：分级确认**（2026-12-02 政策修订）。盘点格子的写入通道
@@ -93,6 +94,10 @@ chmod 600 ~/.config/yzyx/cookie.txt
 .venv/bin/yzyx inventory -c investment
 .venv/bin/yzyx cell 1234567         # cid 来自 inventory 输出
 .venv/bin/yzyx groups
+.venv/bin/yzyx channels <账户id或账户名>            # 渠道检测（只读）
+.venv/bin/yzyx channels <账户id或账户名> --refresh  # 探测并刷新本地缓存
+.venv/bin/yzyx channels <账户> --delete-channel 示例渠道 --dry-run  # 删渠道预演
+.venv/bin/yzyx channels <账户> --add-channel 新渠道 --channel 旧渠道=900.00 --channel 新渠道=100.00 --dry-run  # 加渠道预演（合计须等现快照）
 .venv/bin/yzyx update 1234567 12345.67 --comment 月度盘点   # 写：先确认，--yes 跳过
 # 全部命令支持 --json
 ```
@@ -169,8 +174,10 @@ join 后异步 diff 推来的。脚本一览：
 | `goals_write.py` | 心理账户新建/编辑：create（模板或自定义）、edit（全字段回填，备忘解析不全自动中止防清空）、list/show；delete 删心理账户（仅脚本层、须 --yes、不进 MCP） |
 | `monthly_report.py` | 月度财务简报：聚合归因/趋势/绩效/预算/巡检拼一页 Markdown（默认上个月，含恒等式校验；支持 `--from-backup` 离线、巡检段只读状态不写基线） |
 | `cashflow_forecast.py` | 未来现金流推演：起始现金+月工资-月日常，叠加一次性事件与定期月支出逐月推演，标最低点与负余额月份（纯本地计算，不连站点） |
+| `goals_cashflow_forecast.py` | 心理账户↔现金流推演（只读）：所需月供合计 vs 月结余覆盖率，叠加一次性/定期支出看最低点与断档月；工资默认取收入追踪实际月均，起始现金=人民币流动资金−负债（外币单列不混算） |
 | `insurance_write.py` | 保单新增：create（全字段回填 + validate_form 校验；`--validate-only` 只校验不提交，`--yes` 真提交后读回核对） |
 | `abook_notes.py` | 对账差额标注管理：把已知差额（结息/未记账入账等）按账户+日期+金额标注，audit/watch 对已标注差额单列展示、不再计硬信号/新信号（标注存本地 `data/audit_notes.json`，不入库） |
+| `abook_channels.py` | 渠道检测与增删：检测打开新增记录弹窗探测表单形态（total 单金额 / composition 多渠道带顺序），与本地缓存比对标过期，`--refresh` 写回缓存并读回核对（缴存类 kind 不覆盖）；增删走编辑最新 TOTAL_ASSETS 快照的 composition 行（省略行=删渠道、金额须 0 且双确认；带新行=加渠道、合计须等现快照且一次确认），`--dry-run` 只定位+护栏+validate 不保存，真保存后重探+刷新缓存+写日志 |
 
 性能设计：内容感知等待（收到记录行且静默 0.8 秒即停，不傻等固定超时）、
 写入与验证复用同一会话、多账户任务 2 路并发（2026-12-01 收敛：降并发、翻页加随机间隔、跨进程串行锁）。实测单次 check 约 6 秒、

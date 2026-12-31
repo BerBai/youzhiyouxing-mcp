@@ -21,6 +21,7 @@
 
   以下工具经 script_bridge 以子进程调 scripts/ 的 --json 模式（只读）：
   yzyx_account(id|name)      单个投资账户明细（重放余额/投入/转出/最近记录）
+  yzyx_channels(id|name)     渠道检测（单金额/多渠道与顺序，缓存过期比对）
   yzyx_groups_detail(view?)  投资分组明细（成员账户与各自余额）
   yzyx_cashflow(year?)       年度现金流（可指定年份，逗号分隔多年）
   yzyx_members()             分成员盘点汇总
@@ -341,6 +342,32 @@ def yzyx_account(account_id: str = "", name: str = "", recent: int = 10) -> str:
 
 
 @mcp.tool()
+def yzyx_channels(account_id: str = "", name: str = "",
+                  refresh: bool = False) -> str:
+    """【只读】渠道检测：探测投资账户的资产更新表单形态——total 单金额
+    还是 composition 多渠道（含渠道顺序与币种），并与本地账户映射缓存
+    比对，返回 stale/diff 标明缓存是否过期。account_id 与 name 二选一
+    （name 为本地映射里的账户名/渠道名）。默认只探测不写任何东西；
+    refresh=true 时把实时结果写回本地缓存 data/account_map.json
+    （不写站点，保留 name/cell_id，缴存类 kind 不覆盖），写后读回核对。"""
+    from .script_bridge import run_script_json
+    args = ["--json"]
+    if account_id:
+        args += ["--id", account_id]
+        if name:
+            args += ["--name", name]
+    elif name:
+        args += ["--name", name]
+    else:
+        return json.dumps({"error": "bad_args",
+                           "message": "account_id 与 name 至少给一个"},
+                          ensure_ascii=False)
+    if refresh:
+        args.append("--refresh")
+    return run_script_json("abook_channels.py", args, timeout=300)
+
+
+@mcp.tool()
 def yzyx_groups_detail(view: str = "") -> str:
     """【只读】投资记账分组明细：每个分组的成员账户清单与各自余额/累计收益。view 可选（分组 id），空=全部分组（约需 2-3 分钟）；已归档账户不在成员名单内。"""
     from .script_bridge import run_script_json
@@ -350,7 +377,7 @@ def yzyx_groups_detail(view: str = "") -> str:
 
 @mcp.tool()
 def yzyx_cashflow(year: str = "") -> str:
-    """【只读】年度现金流（预算口径）：预估收入/支出/结余/储蓄率与收支构成。year 可选，如 "2025" 或 "2025,2026"，空=当前年。"""
+    """【只读】年度现金流（预算口径）：预估收入/支出/结余/储蓄率与收支构成、支出预算追踪、收入追踪（按月实际收入记录状态）。year 可选，如 "2025" 或 "2025,2026"，空=当前年。"""
     from .script_bridge import run_script_json
     args = ["--json"] + (["--year", year] if year else [])
     return run_script_json("cashflow.py", args, timeout=300)

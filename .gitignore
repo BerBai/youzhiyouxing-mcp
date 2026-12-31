@@ -10,3 +10,6 @@ exports/
 data/edit_log.jsonl
 data/op_log.jsonl
 data/contrib_watch_state.json
+data/gold_config.json
+data/gold_state.json
+data/monthly-reports/

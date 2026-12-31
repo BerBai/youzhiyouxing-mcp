@@ -3,14 +3,16 @@
 
 数据来自 /cashflow 主页与收入/支出明细页（服务端渲染，静态 GET）。
 明细页带 year 参数可读任意年份（2026-12-01 实测：2025 有数据、
-2027 为空预算）；主页的年度汇总与预算追踪只渲染当前年，其他年份
-的汇总从明细页的「收入预估/支出预估」解析、追踪不提供。
+2027 为空预算）；年度汇总与两类追踪在带 year 参数的主页
+（/cashflow?year=YYYY）上按年渲染（2026-12-06 实测），任意年份可读。
 
 用法（用项目 .venv 的 python 跑）：
   cashflow.py [--json] [--year 2025] [--year 2025,2027]
 
 输出：年度预估（结余/收入/支出/储蓄率）、收入与支出构成（按频率
-年化、与预估总额交叉核对）、当前年的支出预算追踪。
+年化、与预估总额交叉核对）、支出预算追踪、收入追踪（按月实际
+收入记录状态；写入侧探明：主页 open_income_month 打开弹窗表单，
+amounts[<收入项 cellid>] 逐项填、phx-submit=save 提交，本脚本只读）。
 """
 import argparse
 import json
@@ -51,35 +53,77 @@ def _page_text(client, path):
     return BeautifulSoup(client.get_html(path), 'html.parser').get_text(' ', strip=True)
 
 
-def fetch_year(client, year, main_text=None):
-    """读某年的现金流。main_text 仅当前年传入（主页汇总+追踪）。"""
+def parse_income_tracking(soup):
+    """解析主页「收入追踪」版块的 12 个月卡（2026-12-06 实测结构）。
+
+    每张卡含月份与状态文案：暂无记录（no_record）/ 记录本月收入
+    （record_now，本月待记录）/ 进入当月后记录（future）；已记录
+    月份的卡面文案格式未知（尚无样本），归入 recorded 并保留
+    原文与其中出现的金额，避免丢信息。
+    """
+    out = []
+    h2 = next((h for h in soup.find_all('h2')
+               if h.get_text(strip=True) == '收入追踪'), None)
+    if h2 is None:
+        return out
+    section = h2.find_parent('section')
+    if section is None:
+        return out
+    cards = section.find_all(attrs={'class': re.compile(r'h-\[104px\]')})
+    for card in cards:
+        text = ' '.join(card.get_text(' ', strip=True).split())
+        m = re.match(r'(\d{1,2})月\s*(.*)', text)
+        if not m:
+            continue
+        rest = m.group(2)
+        if '暂无记录' in rest:
+            status = 'no_record'
+        elif '记录本月收入' in rest:
+            status = 'record_now'
+        elif '进入当月后记录' in rest:
+            status = 'future'
+        else:
+            status = 'recorded'
+        amounts = [_num(x) for x in
+                   re.findall(r'([\d,]+(?:\.\d+)?)\s*元', rest)]
+        out.append({'month': int(m.group(1)), 'status': status,
+                    'text': rest, 'amounts': amounts})
+    out.sort(key=lambda r: r['month'])
+    return out
+
+
+def fetch_year(client, year):
+    """读某年的现金流：汇总与两类追踪取该年主页，构成取明细页。"""
     income_text = _page_text(client, f'/cashflow/inventory?category=income&year={year}')
     expense_text = _page_text(client, f'/cashflow/inventory?category=expense&year={year}')
+    year_html = client.get_html(f'/cashflow?year={year}')
+    year_soup = BeautifulSoup(year_html, 'html.parser')
+    year_text = year_soup.get_text(' ', strip=True)
 
     def grab(pattern, text):
         m = re.search(pattern, text)
         return m.group(1) if m else None
 
-    if main_text is not None:
-        summary = {
-            'year': str(year),
-            'surplus': _num(grab(r'预估年度结余\s+([\d,]+)\s+元', main_text)),
-            'income': _num(grab(r'预计收入\s+([\d,]+)\s+元', main_text)),
-            'expense': _num(grab(r'预计支出\s+([\d,]+)\s+元', main_text)),
-            'savings_rate': grab(r'储蓄率\s+([\d.]+)%', main_text),
-        }
-        tracking = [{'name': m.group(1), 'month': int(m.group(2)),
-                     'spent': _num(m.group(3)), 'remaining': _num(m.group(4)),
-                     'budget': round(_num(m.group(3)) + _num(m.group(4)), 2)}
-                    for m in TRACK_RE.finditer(main_text)]
-    else:
+    summary = {
+        'year': str(year),
+        'surplus': _num(grab(r'预估年度结余\s+([\d,]+)\s+元', year_text)),
+        'income': _num(grab(r'预计收入\s+([\d,]+)\s+元', year_text)),
+        'expense': _num(grab(r'预计支出\s+([\d,]+)\s+元', year_text)),
+        'savings_rate': grab(r'储蓄率\s+([\d.]+)%', year_text),
+    }
+    if summary['income'] is None:
+        # 该年主页无汇总（无预算计划）时回退到明细页预估口径
         income = _num(grab(r'收入预估\s+([\d,]+)\s*元', income_text))
         expense = _num(grab(r'支出预估\s+([\d,]+)\s*元', expense_text))
         surplus = round(income - expense, 2) if income is not None and expense is not None else None
         rate = f'{surplus / income * 100:.1f}' if surplus is not None and income else None
         summary = {'year': str(year), 'surplus': surplus, 'income': income,
                    'expense': expense, 'savings_rate': rate}
-        tracking = []
+    tracking = [{'name': m.group(1), 'month': int(m.group(2)),
+                 'spent': _num(m.group(3)), 'remaining': _num(m.group(4)),
+                 'budget': round(_num(m.group(3)) + _num(m.group(4)), 2)}
+                for m in TRACK_RE.finditer(year_text)]
+    income_tracking = parse_income_tracking(year_soup)
 
     income_items = parse_items(income_text, with_tag=False)
     expense_items = parse_items(expense_text, with_tag=True)
@@ -90,7 +134,8 @@ def fetch_year(client, year, main_text=None):
         and round(sum(i['annual'] for i in expense_items), 2) == summary['expense'],
     }
     return {'summary': summary, 'income_items': income_items,
-            'expense_items': expense_items, 'tracking': tracking, 'check': check}
+            'expense_items': expense_items, 'tracking': tracking,
+            'income_tracking': income_tracking, 'check': check}
 
 
 def print_report(rep):
@@ -113,6 +158,17 @@ def print_report(rep):
         for t in rep['tracking']:
             print(f"  {t['name']}: 已支出 {t['spent']:,.2f} / 月度预算 {t['budget']:,.2f}"
                   f"（剩余 {t['remaining']:,.2f}）")
+    it = rep.get('income_tracking') or []
+    if it:
+        recorded = [r for r in it if r['status'] == 'recorded']
+        pending = [r for r in it if r['status'] == 'record_now']
+        norec = [r['month'] for r in it if r['status'] == 'no_record']
+        print(f"收入追踪: 已记录 {len(recorded)} 个月"
+              + (f"（{', '.join(str(r['month']) + '月' for r in recorded)}）" if recorded else '')
+              + (f" · {pending[0]['month']} 月待记录" if pending else '')
+              + (f" · 未记录 {len(norec)} 个月" if norec else ''))
+        for r in recorded:
+            print(f"  {r['month']}月: {r['text']}")
     c = rep['check']
     print(f"核对: 收入构成年化合计与预计收入 {'一致' if c['income_sum_matches'] else '不一致'} · "
           f"支出 {'一致' if c['expense_sum_matches'] else '不一致'}")
@@ -130,8 +186,7 @@ def main():
         m = re.search(r'(\d{4})年', main_text)
         current_year = m.group(1) if m else '2026'
         years = [y.strip() for y in args.year.split(',')] if args.year else [current_year]
-        reports = [fetch_year(client, y, main_text if y == current_year else None)
-                   for y in years]
+        reports = [fetch_year(client, y) for y in years]
     finally:
         client.close()
 
