@@ -34,15 +34,21 @@ v1.8 起再增九个工具：`yzyx_monthly_report` 月度财务简报（归因 /
 `yzyx_audit` 全量对账、`yzyx_watch` 异常巡检（只读模式，不写
 状态）、`yzyx_attribution` 资产归因、`yzyx_trend` 月度净值趋势——
 至此 MCP 共 28 个工具；其后新增 `yzyx_channels` 渠道检测只读工具，现共 29 个。删除类操作仍只在脚本层（现金流预算项与
-心理账户的 delete 子命令，均须 --yes 且不进 MCP）。
+心理账户的 delete 子命令须 --yes；投资记账资产与盘点格子的 delete
+子命令须双确认 + `--expect-name` 名称核对；均不进 MCP）。
 
-**修改 / 删除：分级确认**（2026-12-02 政策修订）。盘点格子的写入通道
-在代码层只白名单放行 `create_cell_record` 一个事件，含 delete/remove
-的事件名直接抛错，这部分不变。投资记账记录的修改与删除只经
-`scripts/abook_edit_record.py`：修改必须带 `--confirm`（一次人工
-确认），删除必须同时带 `--confirm --confirm-again`（两次人工确认），
-且每一次操作（含改前/改后值与结果）都追加写入本地操作日志
-`data/edit_log.jsonl`（不进仓库）。MCP 侧不提供修改/删除工具。
+**修改 / 删除：分级确认**（2026-12-02 政策修订）。盘点格子的金额
+写入通道在代码层只白名单放行 `create_cell_record` 一个事件，含
+delete/remove 的事件名直接抛错，这部分不变。投资记账记录的修改与
+删除只经 `scripts/abook_edit_record.py`：修改必须带 `--confirm`
+（一次人工确认），删除必须同时带 `--confirm --confirm-again`
+（两次人工确认），且每一次操作（含改前/改后值与结果）都追加写入
+本地操作日志 `data/edit_log.jsonl`（不进仓库）。整个账户的删除只经
+脚本层 `abook_config.py delete`（投资记账资产）与
+`cell_config.py delete`（盘点格子）：双确认 + `--expect-name` 与
+删前读回名称逐字核对 + 删后读回确认消失，可先 `--dry-run` 预演；
+站点有余额/有记录都不拦截、删除不可恢复，护栏靠本工具。MCP 侧不
+提供修改/删除工具。
 
 **统一操作日志**（v1.8.1）：除上述改/删细账外，所有写路径（记账、
 资产快照、缴存、账户设置与归档、现金流预算写、心理账户写、保单、
@@ -152,7 +158,7 @@ join 后异步 diff 推来的。脚本一览：
 | `abook_contrib_watch.py` | 缴存类账户漏记检测：按月判断覆盖（投入或快照任一即算已记），缺一月单独报；状态文件去重，只首次报 NEW（只读） |
 | `abook_audit.py` | 对账：重放全部投资账户历史，校验关联格余额与缴存分段差额，附久未更新清单（只读） |
 | `abook_account.py` | 单账户明细：记录范围、重放余额、累计投入/转出、月度净流量、最近记录（只读） |
-| `cell_config.py` | 盘点账户配置查看/修改：名称、分类、四笔钱归属、币种、家庭成员（改单字段、全量回填） |
+| `cell_config.py` | 盘点账户配置查看/修改：名称、分类、四笔钱归属、币种、家庭成员（改单字段、全量回填）；另含 delete 子命令（删整个格子含全部历史，双确认 + `--expect-name` 名称核对 + 删后盘点读回确认消失，`--dry-run` 可预演，仅脚本层不进 MCP） |
 | `cell_create.py` | 盘点新建账户：选分类与品类（预设或自定义）、设名称/初始金额/币种/四笔钱，提交后读回核对 |
 | `abook_attribution.py` | 资产归因：把区间内每个投资账户的余额变化拆为净流入、快照调整与期初项，支持离线分析备份 |
 | `abook_search.py` | 全局记录搜索：跨全部投资账户（+盘点最近记录）按关键词/金额/日期/类型检索，数据源为最近备份 |
@@ -169,7 +175,7 @@ join 后异步 diff 推来的。脚本一览：
 | `abook_export_csv.py` | 记录 CSV 导出：单个/全部投资账户的历史记录导成 CSV（支持 `--from-backup` 离线导出） |
 | `abook_trend.py` | 月度净值趋势：月末总余额、净流入、快照调整、累计净流入，可选按月收入估算的储蓄率（支持 `--from-backup`） |
 | `abook_watch.py` | 异常巡检：关联格不一致/缴存分段差额/久未更新三类信号，基线机制只报新信号（供定时任务调用） |
-| `abook_config.py` | 投资账户设置查看/修改：名称、备注、四笔钱、币种、期限、预期年化、所属分组、视角（全字段回填后直接提交 update_account，写后读回核对）；另含 archive/unarchive 子命令（归档/取消归档，`--yes` 确认、写后读回归档态核对） |
+| `abook_config.py` | 投资账户设置查看/修改：名称、备注、四笔钱、币种、期限、预期年化、所属分组、视角（全字段回填后直接提交 update_account，写后读回核对）；另含 archive/unarchive 子命令（归档/取消归档，`--yes` 确认、写后读回归档态核对）与 delete 子命令（删整个记账资产含全部记录，双确认 + `--expect-name` 名称核对 + 删后读回确认消失 + 清理本地缓存，`--dry-run` 可预演，仅脚本层不进 MCP） |
 | `cashflow_write.py` | 年度现金流预算项写入：list/show 预算项、set 改金额/名称/频率、create 按品种新建预算项（pick_variety → create_cell；写后静态读回核对）；delete 删预算项（仅脚本层、须 --yes、不进 MCP） |
 | `goals_write.py` | 心理账户新建/编辑：create（模板或自定义）、edit（全字段回填，备忘解析不全自动中止防清空）、list/show；delete 删心理账户（仅脚本层、须 --yes、不进 MCP） |
 | `monthly_report.py` | 月度财务简报：聚合归因/趋势/绩效/预算/巡检拼一页 Markdown（默认上个月，含恒等式校验；支持 `--from-backup` 离线、巡检段只读状态不写基线） |

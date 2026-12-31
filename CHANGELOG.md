@@ -3,6 +3,22 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- 账户删除正式接口（脚本层，不进 MCP）：`abook_config.py delete`
+  删投资记账资产（设置弹窗 `delete_account`，cid=1）、
+  `cell_config.py delete` 删资产盘点格子（配置弹窗 `delete_cell`，
+  组件号从 diff 解析）。2026-12-31 一次性测试账户实测：空账户与
+  有余额+多条记录两种站点都不拦截、不要求先清零或归档，删除连
+  历史一起清且不可恢复。护栏：双确认（`--confirm
+  --confirm-again`）+ `--expect-name` 与删前读回名称逐字核对 +
+  删后读回确认消失 + 写 op_log，记账资产删除后同步清理本地
+  `account_map.json` 缓存条目与别名；`--dry-run` 只读回核对不
+  发送删除。纯逻辑在 `src/yzyx/account_delete.py`，新增离线
+  测试 13 个。
+
 ## [1.9.0] - 2026-12-31
 
 ### 新增

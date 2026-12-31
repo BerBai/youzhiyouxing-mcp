@@ -21,14 +21,27 @@ expected_annualized_returns / view_ids[] / perspective。
   abook_config.py set --id 123456 --four-money LONGTERM --yes
   abook_config.py archive --id 123456 --yes
   abook_config.py unarchive --id 123456 --yes
+  abook_config.py delete --id 123456 --expect-name 示例账户 --dry-run
+  abook_config.py delete --id 123456 --expect-name 示例账户 \
+      --confirm --confirm-again
 
 set 可改：--name-to / --memo / --four-money / --currency /
 --term / --returns / --perspective / --view-ids 72575,410527
-写后会新开会话读回设置逐字段核对。不提供删除入口。
+写后会新开会话读回设置逐字段核对。
 
 归档/取消归档（2026-12-02 实测）：设置弹窗内另有 archive_account /
 unarchive_account 两个点击事件（cid=1），与 update_account 表单无关；
 归档态读账户页 join diff 里的「已归档」徽标判断。
+
+删除（2026-12-31 一次性测试账户实测，含空账户与有余额+多条记录
+两种）：设置弹窗内 delete_account 点击（cid=1、不带 value，删哪个
+由当前账户页上下文决定）；回复 status=ok 后服务器 live_redirect
+跳回 /abooks。站点有余额/有记录都不拦截、不要求先清零或归档，
+删除连历史一起清且不可恢复。护栏：双确认 + --expect-name 与删前
+读回名称逐字核对（对不上中止）+ 删后读回确认消失 + 同步清理本地
+data/account_map.json 缓存条目与别名 + 写 op_log。--dry-run 只读回
+核对名称与删除按钮、不发送删除。删除仅脚本层，不进 MCP（MCP 的
+yzyx_abook_config 只放行 show/set/archive/unarchive）。
 """
 import argparse
 import asyncio
@@ -44,6 +57,11 @@ sys.path.insert(0, str(_ROOT / 'src'))
 
 from abook_record import _connect, _drain, _rows_from
 
+from yzyx.account_delete import (
+    has_abook_delete_button,
+    prune_account_map,
+    validate_delete,
+)
 from yzyx.client import Client
 from yzyx.op_log import log_op
 
@@ -210,6 +228,70 @@ async def set_archive(client, aid, archive: bool):
     return state
 
 
+async def delete_account_flow(client, aid, expect_name, dry_run=False):
+    """删投资记账资产：单会话内读回名称核对 → 确认删除按钮在场 →
+    （非 dry-run）发 delete_account。名称不符/按钮缺失抛错且未删除。
+    返回删前读回的账户名称。"""
+    ws, ctopic, send, wait_reply, child_reply = await _connect(client, aid)
+    msgs = [child_reply]
+    try:
+        await _drain(ws, ctopic, msgs, lambda m: len(_rows_from(m)) > 0)
+        await send(ctopic, 'event', {'type': 'click',
+                                     'event': 'show_account_settings',
+                                     'value': {}})
+        await _collect(ws, msgs)
+        actual = parse_settings(msgs).get('name')
+        err = validate_delete(expect_name, actual, True, True, dry_run)
+        if err:
+            raise RuntimeError(err)
+        if not has_abook_delete_button(msgs):
+            raise RuntimeError('设置弹窗里没找到 delete_account 删除按钮，'
+                               '已中止（未删除）')
+        if dry_run:
+            return actual
+        r = await send(ctopic, 'event', {'type': 'click',
+                                         'event': 'delete_account',
+                                         'value': {}, 'cid': 1})
+        rep = await wait_reply(ctopic, r)
+        if rep[4].get('status') != 'ok':
+            raise RuntimeError(f"delete_account 未通过：{rep[4].get('response')}")
+        await _collect(ws, [], secs=3.0)
+        return actual
+    finally:
+        await ws.close()
+
+
+async def verify_account_gone(client, aid, name):
+    """删后读回：账户页 HTML 无该名称且设置解析不到该名称才算消失。"""
+    html = client.get_html(f'/abooks/accounts/{aid}')
+    if name in html:
+        return False
+    try:
+        values = await read_settings(client, aid)
+    except Exception:
+        values = {}
+    return values.get('name') != name
+
+
+def prune_local_cache(aid):
+    """删除成功后清理本地 account_map 缓存，返回移除条数（无缓存为 0）。"""
+    p = _ROOT / 'data' / 'account_map.json'
+    if not p.exists():
+        return 0
+    try:
+        m = json.loads(p.read_text(encoding='utf-8'))
+    except (json.JSONDecodeError, OSError):
+        return 0
+    new_m, removed = prune_account_map(m, aid)
+    if removed:
+        p.write_text(json.dumps(new_m, ensure_ascii=False, indent=1,
+                                sort_keys=True), encoding='utf-8')
+        reread = json.loads(p.read_text(encoding='utf-8'))
+        if str(aid) in (reread.get('accounts') or {}):
+            raise RuntimeError('本地缓存清理后读回仍有该账户条目')
+    return removed
+
+
 def resolve_name(name):
     p = _ROOT / 'data' / 'account_map.json'
     if not p.exists():
@@ -227,7 +309,7 @@ def resolve_name(name):
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
-    for cmd in ('show', 'set', 'archive', 'unarchive'):
+    for cmd in ('show', 'set', 'archive', 'unarchive', 'delete'):
         p = sub.add_parser(cmd)
         p.add_argument('--json', action='store_true',
                        help='JSON 输出（MCP 桥用；不套用本地默认配置）')
@@ -235,6 +317,15 @@ def main():
         p.add_argument('--name')
         if cmd in ('archive', 'unarchive'):
             p.add_argument('--yes', action='store_true')
+        if cmd == 'delete':
+            p.add_argument('--expect-name', required=True,
+                           help='要删账户的名称，须与删前读回逐字一致')
+            p.add_argument('--dry-run', action='store_true',
+                           help='只读回核对名称与删除按钮，不发送删除')
+            p.add_argument('--confirm', action='store_true',
+                           help='第一次人工确认（真删除必需）')
+            p.add_argument('--confirm-again', action='store_true',
+                           help='第二次人工确认（真删除必需）')
         if cmd == 'set':
             p.add_argument('--loc', help='按现名定位账户（与 --id 二选一）')
             p.add_argument('--name-to', dest='name')
@@ -250,7 +341,8 @@ def main():
 
     # show 用 --name 定位；set 的 --name 被新名占用，定位用 --id 或 --loc。
     aid = args.id
-    if args.cmd in ('show', 'archive', 'unarchive') and not aid and args.name:
+    if args.cmd in ('show', 'archive', 'unarchive', 'delete') \
+            and not aid and args.name:
         aid = resolve_name(args.name)
     if args.cmd == 'set':
         loc = getattr(args, 'loc', None)
@@ -262,6 +354,61 @@ def main():
 
     client = Client()
     try:
+        if args.cmd == 'delete':
+            # 双确认先于连站点校验：没确认连读都不读，直接拒绝。
+            if not args.dry_run and not (args.confirm
+                                         and args.confirm_again):
+                print('拒绝：删除不可恢复，需要两次人工确认，'
+                      '请带 --confirm --confirm-again（或先 --dry-run）')
+                return 2
+            try:
+                actual = asyncio.run(delete_account_flow(
+                    client, aid, args.expect_name, dry_run=args.dry_run))
+            except RuntimeError as e:
+                log_op('abook_delete', target={'id': aid},
+                       detail={'expect_name': args.expect_name,
+                               'dry_run': args.dry_run},
+                       result={'status': 'error', 'summary': str(e)})
+                print(f'ERROR: {e}')
+                return 1
+            if args.dry_run:
+                if args.json:
+                    print(json.dumps({'ok': True, 'account': aid,
+                                      'name': actual, 'dry_run': True,
+                                      'deleted': False},
+                                     ensure_ascii=False))
+                else:
+                    print(f'dry-run 通过：账户 {aid}「{actual}」名称核对一致、'
+                          '删除按钮在场，未发送删除。')
+                    print('真删除请带 --confirm --confirm-again 重跑。')
+                return 0
+            gone = asyncio.run(verify_account_gone(client, aid, actual))
+            if not gone:
+                log_op('abook_delete', target={'id': aid, 'name': actual},
+                       detail={'expect_name': args.expect_name},
+                       result={'status': 'error',
+                               'summary': '删除事件已发但读回仍能看到该账户'})
+                print('ERROR: 删除事件已发，但读回仍能看到该账户，'
+                      '请在网页端核对。')
+                return 1
+            removed = prune_local_cache(aid)
+            log_op('abook_delete', target={'id': aid, 'name': actual},
+                   detail={'expect_name': args.expect_name,
+                           'cache_entries_removed': removed},
+                   result={'status': 'ok',
+                           'summary': '已删除并读回确认消失'})
+            if args.json:
+                print(json.dumps({'ok': True, 'account': aid, 'name': actual,
+                                  'deleted': True,
+                                  'verified_by_readback': True,
+                                  'cache_entries_removed': removed},
+                                 ensure_ascii=False))
+            else:
+                print(f'已删除投资记账资产 {aid}「{actual}」，'
+                      '读回确认消失。')
+                if removed:
+                    print(f'本地 account_map 缓存已清理 {removed} 条。')
+            return 0
         if args.cmd in ('archive', 'unarchive'):
             if not args.yes:
                 print('ERROR: 归档/取消归档是写操作，需要 --yes 确认')

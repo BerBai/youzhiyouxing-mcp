@@ -9,10 +9,22 @@
   cell_config.py show <cid>
   cell_config.py set <cid> --name 新名字 --yes
   cell_config.py set <cid> --four-money LONG_TERM --yes
+  cell_config.py delete <cid> --expect-name 示例账户 --dry-run
+  cell_config.py delete <cid> --expect-name 示例账户 \
+      --confirm --confirm-again
 
 通道：盘点页 LiveView 的 pick_cell_config 事件打开配置组件，
-validate_form / update_cell 提交。事件护栏：只允许这三个事件，
-任何删除类事件直接抛错；本脚本不提供记录删除入口（与全项目一致）。
+validate_form / update_cell 提交。事件护栏：只白名单放行
+pick_cell_config / validate_form / update_cell / delete_cell
+四个事件，其余删除类事件直接抛错；不提供单条记录删除入口。
+
+删除（2026-12-31 一次性测试格子实测，含空账户与有余额+多条记录
+两种）：配置弹窗内 delete_cell 点击（phx-value-cellid=<cid>，
+phx-target 为弹窗组件号、从 diff 解析不写死）。站点确认文案
+「资产项目与全部历史记录将被彻底删除，无法恢复」；有余额/有记录
+都不拦截。护栏：双确认 + --expect-name 与删前读回名称逐字核对 +
+按钮的 cellid 必须与目标 cid 一致 + 删后盘点读回确认消失 + 写
+op_log。--dry-run 只读回核对、不发送删除。删除仅脚本层，不进 MCP。
 """
 import argparse
 import asyncio
@@ -29,16 +41,21 @@ sys.path.insert(0, str(_ROOT / 'src'))
 import websockets
 
 from yzyx import parsers
+from yzyx.account_delete import parse_cell_delete_target, validate_delete
 from yzyx.cli import fetch_inventory
 from yzyx.client import BASE, UA, Client, env_proxy
 from yzyx.live import _parse_lv
 from yzyx.op_log import log_op
 
-ALLOWED = {'pick_cell_config', 'validate_form', 'update_cell'}
+ALLOWED = {'pick_cell_config', 'validate_form', 'update_cell', 'delete_cell'}
 FIELDS = ('name', 'category', 'family_member_id', 'four_money', 'currency')
 
 
 def _check(event):
+    # delete_cell 是唯一放行的删除类事件（删整个格子，走 delete 子命令
+    # 的双确认护栏）；delete_cell_record 等其余删除类一律禁止。
+    if event == 'delete_cell':
+        return
     low = event.lower()
     if any(w in low for w in ('delete', 'remove', 'destroy', 'drop')):
         raise RuntimeError(f'禁止的操作：{event}')
@@ -170,7 +187,8 @@ async def _session(client, cid):
 
 async def _push(send, wait_reply, event, value, comp_cid=None):
     _check(event)
-    payload = {'type': 'form' if event != 'pick_cell_config' else 'click',
+    payload = {'type': 'click' if event in ('pick_cell_config', 'delete_cell')
+               else 'form',
                'event': event, 'value': value}
     if comp_cid is not None:
         payload['cid'] = comp_cid
@@ -229,6 +247,37 @@ async def set_config(client, cid, overrides):
         await ws.close()
 
 
+async def delete_cell_flow(client, cid, expect_name, dry_run=False):
+    """删盘点格子：打开配置弹窗读回名称核对 → 解析 delete_cell 按钮
+    组件号（cellid 须与目标一致）→（非 dry-run）发送删除。
+    名称不符/按钮解析不到抛错且未删除。返回删前读回的名称。"""
+    ws, send, wait_reply, msgs = await _session(client, cid)
+    try:
+        _check('pick_cell_config')
+        await send('event', {'type': 'click', 'event': 'pick_cell_config',
+                             'value': {'cellid': str(cid)}})
+        await _drain(ws, msgs)
+        values, _comp = parse_config(msgs)
+        actual = values.get('name')
+        err = validate_delete(expect_name, actual, True, True, dry_run)
+        if err:
+            raise RuntimeError(err)
+        target = parse_cell_delete_target(msgs, cid)
+        if target is None:
+            raise RuntimeError('配置弹窗里没解析到 cellid 一致的 '
+                               'delete_cell 删除按钮，已中止（未删除）')
+        if dry_run:
+            return actual
+        rep = await _push(send, wait_reply, 'delete_cell',
+                          {'cellid': str(cid)}, target)
+        if rep[4].get('status') != 'ok':
+            raise RuntimeError(f'delete_cell 未通过：{rep[4].get("response")}')
+        await _drain(ws, msgs, quiet=1.5, cap=6.0)
+        return actual
+    finally:
+        await ws.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -242,10 +291,63 @@ def main():
     p_set.add_argument('--currency')
     p_set.add_argument('--member', dest='family_member_id')
     p_set.add_argument('--yes', action='store_true')
+    p_del = sub.add_parser('delete')
+    p_del.add_argument('cid')
+    p_del.add_argument('--expect-name', required=True,
+                       help='要删格子的名称，须与删前读回逐字一致')
+    p_del.add_argument('--dry-run', action='store_true',
+                       help='只读回核对名称与删除按钮，不发送删除')
+    p_del.add_argument('--confirm', action='store_true',
+                       help='第一次人工确认（真删除必需）')
+    p_del.add_argument('--confirm-again', action='store_true',
+                       help='第二次人工确认（真删除必需）')
     args = ap.parse_args()
 
     client = Client()
     try:
+        if args.cmd == 'delete':
+            # 双确认先于连站点校验：没确认连读都不读，直接拒绝。
+            if not args.dry_run and not (args.confirm
+                                         and args.confirm_again):
+                print('拒绝：删除不可恢复，需要两次人工确认，'
+                      '请带 --confirm --confirm-again（或先 --dry-run）')
+                return 2
+            try:
+                actual = asyncio.run(delete_cell_flow(
+                    client, args.cid, args.expect_name,
+                    dry_run=args.dry_run))
+            except RuntimeError as e:
+                log_op('cell_delete', target={'id': args.cid},
+                       detail={'expect_name': args.expect_name,
+                               'dry_run': args.dry_run},
+                       result={'status': 'error', 'summary': str(e)})
+                print(f'ERROR: {e}')
+                return 1
+            if args.dry_run:
+                print(f'dry-run 通过：格子 {args.cid}「{actual}」名称核对'
+                      '一致、删除按钮在场，未发送删除。')
+                print('真删除请带 --confirm --confirm-again 重跑。')
+                return 0
+            inv = fetch_inventory(client)
+            row = next((a for a in inv['accounts']
+                        if str(a['cid']) == str(args.cid)
+                        or a['name'] == actual), None)
+            if row is not None:
+                log_op('cell_delete',
+                       target={'id': args.cid, 'name': actual},
+                       detail={'expect_name': args.expect_name},
+                       result={'status': 'error',
+                               'summary': '删除事件已发但盘点读回仍有该格子'})
+                print('ERROR: 删除事件已发，但盘点读回仍有该格子，'
+                      '请在网页端核对。')
+                return 1
+            log_op('cell_delete', target={'id': args.cid, 'name': actual},
+                   detail={'expect_name': args.expect_name},
+                   result={'status': 'ok',
+                           'summary': '已删除并盘点读回确认消失'})
+            print(f'已删除盘点格子 {args.cid}「{actual}」，'
+                  '盘点读回确认消失。')
+            return 0
         if args.cmd == 'show':
             values, _comp = asyncio.run(show_config(client, args.cid))
             cell = parsers.parse_cell(client.get_html(f'/balance/inventory?cid={args.cid}'))
