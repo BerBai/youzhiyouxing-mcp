@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-31
+
 ### 新增
 
 - 账户删除正式接口（脚本层，不进 MCP）：`abook_config.py delete`
@@ -363,7 +365,8 @@
 - 删除全面硬禁：写入通道只白名单放行 `create_cell_record`，含 delete/remove 的事件名直接抛错
 - Cookie 管理：文件存放、服务端轮换自动吸收并回写
 
-[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/BerBai/youzhiyouxing-mcp/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.10.0
 [1.9.0]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.9.0
 [1.8.3]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.8.3
 [1.8.2]: https://github.com/BerBai/youzhiyouxing-mcp/releases/tag/v1.8.2

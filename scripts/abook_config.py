@@ -268,7 +268,7 @@ async def verify_account_gone(client, aid, name):
         return False
     try:
         values = await read_settings(client, aid)
-    except Exception:
+    except Exception:  # noqa: BLE001 — 删后账户页可能已不存在，读不到设置即视为消失
         values = {}
     return values.get('name') != name
 
